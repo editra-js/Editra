@@ -83,7 +83,7 @@ also checked for non-empty, unique options.
 | Table | Insert/select/delete table plus row/column and border commands |
 | Format | Every family, size, color, heading, alignment, line height, list style, case mode, and remove-format handler |
 | Review | Track changes, comments, accept/reject, and revision handlers |
-| Help | Accessibility, About, documentation, and shortcut dialogs |
+| Help | Accessibility, About, Documentation, and Shortcut Keys open matching official website pages |
 
 Commands that require browser or user authority retain their platform limits:
 Open needs a selected local file, Paste may require clipboard permission,

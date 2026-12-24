@@ -251,6 +251,7 @@
     "shortcutKeys",
   ]);
   const MENU_CONTROLS = Object.freeze({
+    zoom: Object.freeze({ type: "select", label: "Zoom", value: "100", options: Object.freeze([["50", "50%"], ["75", "75%"], ["100", "100%"], ["125", "125%"], ["150", "150%"], ["175", "175%"], ["200", "200%"]]) }),
     setPageSize: Object.freeze({
       type: "select",
       label: "Page Size",
@@ -551,8 +552,9 @@
           `command.${command}`,
           label,
         );
+        button.setAttribute("aria-label", button.textContent);
         const control = MENU_CONTROLS[command] || this.core.toolbar.getControl(command);
-        if (control?.type === "select" || control?.type === "color") {
+        if (control?.type === "select" || control?.type === "color" || this.core.toolbar.isPopupCommand(command)) {
           button.classList.add("has-submenu");
           button.setAttribute("aria-haspopup", "dialog");
           button.setAttribute("aria-expanded", "false");
@@ -575,6 +577,7 @@
 
     /** Finds the toolbar control represented by a menu item. */
     controlFor(item) {
+      if (item?.dataset.command === "zoom") return { ...MENU_CONTROLS.zoom, value: this.core.toolbar.card.dataset.zoom || "100" };
       return (
         MENU_CONTROLS[item?.dataset.command] ||
         this.core.toolbar.getControl(item?.dataset.command)
@@ -637,10 +640,16 @@
         bottom: itemRect.bottom,
         left: itemRect.left,
       };
-      this.closeMenus();
       const command = item.dataset.command;
+      const isPopup = this.core.toolbar.isPopupCommand(command);
+      if (!isPopup) this.closeMenus();
+      else {
+        this.commandPopup = null;
+        this.core.toolbar.closePopup();
+        this.closeChooser();
+      }
       this.core.restoreSelection();
-      const result = this.core.executeCommand(
+      const result = this.core.toolbar.runUICommand(
         command,
         HELP_COMMANDS.has(command) ||
           command === "link" ||
@@ -652,6 +661,14 @@
               explicit: command === "special-characters",
             }
           : undefined,
+        item,
+        {
+          submenu: true,
+          onOpen: (panel) => { this.commandPopup = panel; },
+          onClose: (panel, reason) => {
+            if (this.commandPopup === panel) { this.commandPopup = null; if (reason !== "back") this.closeMenus(); }
+          },
+        },
       );
       if (result && typeof result.catch === "function") {
         result.catch((error) => {
@@ -666,6 +683,8 @@
     openChooser(item, control, options = {}) {
       if (this.chooserParent === item && this.chooser?.isConnected) return;
       const command = item.dataset.command;
+      this.commandPopup = null;
+      this.core.toolbar.closePopup();
       this.closeChooser();
       const chooser = document.createElement("div");
       chooser.className = `editra-menu-chooser editra-popup editra-menu-chooser--${normalize(command)}`;
@@ -775,15 +794,15 @@
       const viewportWidth = viewport?.width ?? window.innerWidth;
       const viewportHeight = viewport?.height ?? window.innerHeight;
       const margin = 8;
-      const gap = 6;
-      const parentRect = this.chooserParent.getBoundingClientRect();
+      const gap = -1;
+      const itemRect = this.chooserParent.getBoundingClientRect();
+      const menuRect = this.chooserParent.closest(".editra-menu-list")?.getBoundingClientRect();
+      const parentRect = menuRect ? { ...itemRect.toJSON(), left: menuRect.left, right: menuRect.right } : itemRect;
       const chooserRect = this.chooser.getBoundingClientRect();
       const opensRight =
         parentRect.right + gap + chooserRect.width <=
         viewportLeft + viewportWidth - margin;
-      const preferredLeft = opensRight
-        ? parentRect.right + gap
-        : parentRect.left - chooserRect.width - gap;
+      const preferredLeft = menuRect ? (opensRight ? parentRect.right + gap : parentRect.left - chooserRect.width - gap) : parentRect.left;
       const left = Math.max(
         viewportLeft + margin,
         Math.min(
@@ -794,7 +813,7 @@
       const top = Math.max(
         viewportTop + margin,
         Math.min(
-          parentRect.top,
+          menuRect ? itemRect.top : itemRect.bottom + 2,
           viewportTop + viewportHeight - chooserRect.height - margin,
         ),
       );
@@ -857,16 +876,11 @@
       const viewportWidth = viewport?.width ?? window.innerWidth;
       const viewportHeight = viewport?.height ?? window.innerHeight;
       const margin = 8;
-      const compact = window.matchMedia(
-        "(max-width: 720px), (pointer: coarse) and (max-width: 960px)",
-      ).matches;
       const triggerRect = trigger.getBoundingClientRect();
 
       list.style.position = "fixed";
       list.style.right = "auto";
-      list.style.width = compact
-        ? `${Math.max(0, viewportWidth - margin * 2)}px`
-        : "max-content";
+      list.style.width = "max-content";
       list.style.maxWidth = `${Math.max(0, viewportWidth - margin * 2)}px`;
       const availableBelow =
         viewportTop + viewportHeight - triggerRect.bottom - margin;
@@ -876,9 +890,7 @@
         Math.max(160, Math.max(availableBelow, availableAbove)),
       )}px`;
       const listRect = list.getBoundingClientRect();
-      const left = compact
-        ? viewportLeft + margin
-        : Math.max(
+      const left = Math.max(
             viewportLeft + margin,
             Math.min(
               triggerRect.left,
@@ -906,6 +918,10 @@
 
     /** Closes every menu and resets trigger accessibility state. */
     closeMenus() {
+      if (this.commandPopup) {
+        this.commandPopup = null;
+        this.core.toolbar.closePopup();
+      }
       if (!this.openMenu) return;
       this.closeChooser();
       const list = this.openMenuList;
@@ -957,6 +973,7 @@
         !this.element.contains(event.target) &&
         !this.openMenuList?.contains(event.target) &&
         !this.chooser?.contains(event.target)
+        && !this.commandPopup?.contains(event.target)
       ) {
         this.closeMenus();
         this.closeChooser();
@@ -965,6 +982,18 @@
 
     /** Implements Escape and arrow-key menu navigation. */
     handleKeydown(event) {
+      if (this.chooser?.contains(event.target)) {
+        if (event.key === "Escape" || event.key === "ArrowLeft") {
+          event.preventDefault();
+          const parent = this.chooserParent; this.closeChooser(); parent?.focus();
+        } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) && !event.target.matches("input")) {
+          event.preventDefault();
+          const buttons = [...this.chooser.querySelectorAll("button")];
+          const index = buttons.indexOf(document.activeElement);
+          buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+        }
+        return;
+      }
       if (event.key === "Escape") {
         this.closeMenus();
         this.closeChooser();
@@ -976,6 +1005,13 @@
         ...(this.openMenuList?.querySelectorAll(".editra-menu-item") ?? []),
       ];
       const currentIndex = items.indexOf(document.activeElement);
+      if (event.key === "ArrowRight") {
+        const item = items[currentIndex];
+        const control = item && this.controlFor(item);
+        if (control?.type === "select" || control?.type === "color") { event.preventDefault(); this.openChooser(item, control, { focus: true }); }
+        else if (item?.classList.contains("has-submenu")) { event.preventDefault(); item.click(); }
+        return;
+      }
       if (event.key === "ArrowDown") {
         event.preventDefault();
         items[(currentIndex + 1) % items.length]?.focus();

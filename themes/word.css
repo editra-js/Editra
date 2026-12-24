@@ -2618,8 +2618,7 @@ body {
   }
 }
 
-/* Compact-device overlay contract: menus remain viewport-safe and rich
-   pickers use predictable bottom-sheet placement. */
+/* Compact-device overlays keep their trigger anchoring within the viewport. */
 @media (max-width: 720px), (pointer: coarse) and (max-width: 960px) {
   .editra-menu-list {
     z-index: 2100;
@@ -2643,17 +2642,11 @@ body {
   .editra-media-dialog,
   .editra-table-picker,
   .editra-table-context-menu {
-    position: fixed !important;
-    inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)) !important;
-    z-index: 2200 !important;
-    width: auto !important;
     min-width: 0 !important;
-    max-width: none !important;
-    max-height: min(72dvh, 520px) !important;
+    max-width: calc(100vw - 16px);
+    max-height: min(72dvh, calc(100dvh - 16px));
     overflow: auto;
     overscroll-behavior: contain;
-    border-radius: 14px !important;
-    box-shadow: 0 22px 60px rgba(20, 24, 31, 0.3) !important;
   }
 
   .editra-menu-color-grid {
@@ -2675,6 +2668,115 @@ body {
   .editra-tool {
     transition: none;
   }
+}
+
+/* Shared table-style presentation for all editor menus and tool panels. */
+:root {
+  --editra-ui-safe-left: env(safe-area-inset-left, 0px);
+  --editra-ui-safe-right: env(safe-area-inset-right, 0px);
+  --editra-ui-safe-top: env(safe-area-inset-top, 0px);
+  --editra-ui-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --editra-ui-paper: #fff;
+  --editra-ui-ink: #333;
+  --editra-ui-border: #c4c4c4;
+  --editra-ui-hover: #f0f0f0;
+  --editra-ui-active: #e6efff;
+  --editra-ui-blue: #2977ff;
+}
+:root[data-editra-theme-mode="dark"] {
+  --editra-ui-paper: #262626;
+  --editra-ui-ink: #eee;
+  --editra-ui-border: #555;
+  --editra-ui-hover: #3a3a3a;
+  --editra-ui-active: #193b68;
+}
+html:root :is(.editra-menu-list, .editra-menu-chooser, .editra-control-menu, .editra-media-dialog, .editra-help-dialog, .editra-emoji-picker, .editra-productivity-overlay, .editra-comment-composer, .editra-revision-overlay, .editra-comments-sidebar, .editra-table-picker, .editra-table-balloon, .editra-table-panel) {
+  box-sizing: border-box;
+  border: 1px solid var(--editra-ui-border) !important;
+  border-radius: 2px !important;
+  color: var(--editra-ui-ink) !important;
+  background: var(--editra-ui-paper) !important;
+  box-shadow: 0 2px 5px #0003 !important;
+  font-family: Arial, Helvetica, sans-serif !important;
+  font-size: 13px;
+  backdrop-filter: none !important;
+  animation: none !important;
+}
+html:root :is(.editra-menu-list, .editra-menu-chooser, .editra-control-menu) { padding: 4px; }
+html:root .editra-menu-list { z-index: 2000; }
+html:root .editra-menu-chooser { z-index: 2100; }
+html:root .editra-anchored-popup {
+  position: fixed;
+  z-index: 2200;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+html:root .editra-control-menu { width: max-content; min-width: 130px; max-height: 320px; }
+html:root .editra-control-menu .editra-menu-option-list { max-height: 300px; overflow-y: auto; }
+html:root .editra-menu-chooser > header { display: none; }
+html:root :is(.editra-menu-item, .editra-menu-option-list button) {
+  min-height: 30px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 2px !important;
+  color: var(--editra-ui-ink) !important;
+  background: transparent;
+  font: 13px/1.4 Arial, Helvetica, sans-serif !important;
+}
+html:root :is(.editra-menu-item, .editra-menu-option-list button):is(:hover, :focus-visible) {
+  color: var(--editra-ui-ink) !important;
+  background: var(--editra-ui-hover) !important;
+}
+html:root :is(.editra-menu-item[aria-expanded="true"], .editra-menu-option-list button.is-selected) {
+  color: var(--editra-ui-blue) !important;
+  background: var(--editra-ui-active) !important;
+}
+html:root .editra-menu-separator { background: var(--editra-ui-border); margin: 4px 0; }
+html:root :is(.editra-media-dialog, .editra-help-dialog, .editra-productivity-overlay, .editra-comment-composer, .editra-revision-overlay) { padding: 12px; }
+html:root :is(.editra-dialog-heading, .editra-productivity-heading, .editra-help-dialog h2, .editra-emoji-picker > header) {
+  color: var(--editra-ui-ink) !important;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+html:root :is(.editra-media-dialog, .editra-help-dialog, .editra-emoji-picker, .editra-productivity-overlay, .editra-comment-composer, .editra-revision-overlay) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]), textarea, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 7px;
+  border: 1px solid var(--editra-ui-border) !important;
+  border-radius: 2px !important;
+  color: var(--editra-ui-ink) !important;
+  background: var(--editra-ui-paper) !important;
+  box-shadow: none;
+  font: 13px/1.4 Arial, Helvetica, sans-serif;
+}
+html:root :is(.editra-media-dialog, .editra-help-dialog, .editra-emoji-picker, .editra-productivity-overlay, .editra-comment-composer, .editra-revision-overlay) button {
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--editra-ui-border) !important;
+  border-radius: 2px !important;
+  color: var(--editra-ui-ink) !important;
+  background: var(--editra-ui-paper) !important;
+  box-shadow: none;
+  font: 13px/1.4 Arial, Helvetica, sans-serif;
+}
+html:root :is(.editra-media-dialog, .editra-help-dialog, .editra-emoji-picker, .editra-productivity-overlay, .editra-comment-composer, .editra-revision-overlay) button:hover { background: var(--editra-ui-hover) !important; }
+html:root :is(.editra-media-dialog, .editra-productivity-overlay, .editra-comment-composer) :is(button[type="submit"], [data-editra-link-submit]) {
+  color: #fff !important;
+  border-color: var(--editra-ui-blue) !important;
+  background: var(--editra-ui-blue) !important;
+}
+html:root .editra-file-button { border: 1px solid var(--editra-ui-border); border-radius: 2px; color: var(--editra-ui-ink); background: var(--editra-ui-hover); }
+html:root :is(.editra-control-menu, .editra-menu-chooser) :focus-visible { outline: 2px solid var(--editra-ui-blue); outline-offset: -1px; }
+html:root .editra-tool-select { border-radius: 2px !important; font: 12px Arial, Helvetica, sans-serif !important; }
+html:root .editra-control-menu .editra-menu-color-grid { grid-template-columns: repeat(10, 13px); gap: 2px; padding: 4px; }
+html:root .editra-control-menu .editra-menu-color-grid button { width: 13px; min-width: 13px; height: 13px; }
+@media (max-width: 720px) {
+  html:root :is(.editra-menu-list, .editra-menu-chooser, .editra-control-menu) { max-width: calc(100vw - 16px); }
+  html:root :is(.editra-menu-item, .editra-menu-option-list button) { min-height: 36px; }
 }
 
 /* Continuous editor layout used by theme: "Classic". */

@@ -140,5 +140,7 @@ the document to host applications.
 - **Shortcut Keys** lists every enabled Word-like keyboard command, native
   clipboard shortcut, object deletion key, and table-navigation key.
 
-Each Help item opens an accessible, dismissible dialog near its menu item and
-provides direct links to the corresponding documentation.
+Each Help item opens its matching page on `https://www.editra.in/` in a new tab,
+keeping the current document open. The pages are [Accessibility](https://www.editra.in/docs/accessibility.html),
+[About](https://www.editra.in/docs/about.html), [Documentation](https://www.editra.in/docs/documentation.html),
+and [Shortcut Keys](https://www.editra.in/docs/shortcut-keys.html).

@@ -120,14 +120,13 @@
     );
     instance.menubar.closeMenus();
 
-    const shortcutDialog = await instance.executeCommand("shortcutKeys");
+    const shortcutReference = instance.executeCommand("getShortcuts");
     assert(
-      shortcutDialog?.querySelectorAll(".editra-shortcut-list kbd").length >= 17 &&
-        shortcutDialog.textContent.includes("Ctrl/Cmd+Shift+8") &&
-        shortcutDialog.textContent.includes("Delete / Backspace"),
-      "Shortcut Keys dialog did not explain all available shortcuts",
+      shortcutReference?.reference?.length >= 17 &&
+        shortcutReference.reference.some(({ keys }) => keys === "Ctrl/Cmd+Shift+8") &&
+        shortcutReference.reference.some(({ keys }) => keys === "Delete / Backspace"),
+      "Shortcut reference did not explain all available shortcuts",
     );
-    shortcutDialog.dispatchEvent(new CustomEvent("editra:close"));
 
     const untriggeredCharacters = await instance.executeCommand(
       "special-characters",
@@ -913,14 +912,17 @@
     );
     assert(!typingPopup?.isConnected, "emoji popup remained open while typing");
 
-    const accessibilityDialog = instance.executeCommand("accessibility");
-    assert(
-      accessibilityDialog?.getAttribute("role") === "dialog" ||
-        accessibilityDialog?.tagName === "DIALOG" ||
-        accessibilityDialog?.querySelector("a[href*='COMPLIANCE.md']"),
-      "Accessibility help dialog is not functional",
-    );
-    accessibilityDialog?.dispatchEvent(new CustomEvent("editra:close"));
+    const originalHelpOpen = window.open;
+    let helpNavigation;
+    try {
+      window.open = (...args) => { helpNavigation = args; return null; };
+      assert(instance.executeCommand("accessibility") === true, "Accessibility help command failed");
+      assert(helpNavigation?.[0] === "https://www.editra.in/docs/accessibility.html" &&
+        helpNavigation[1] === "_blank" && helpNavigation[2] === "noopener,noreferrer",
+        "Accessibility help must open the official website safely");
+    } finally {
+      window.open = originalHelpOpen;
+    }
 
     const layout = await instance.executeCommand("setPageSize", "A4");
     assert(

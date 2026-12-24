@@ -11,3 +11,127 @@
   border: 1px solid #1f1f1f;
   vertical-align: top;
 }
+
+/* Compact table UI. These portals are outside the editable document. */
+.editra-table-picker,
+.editra-table-balloon {
+  --table-ui-blue: #2977ff;
+  --table-ui-hover: #f0f0f0;
+  --table-ui-paper: #fff;
+  --table-ui-ink: #333;
+  --table-ui-border: #c4c4c4;
+  box-sizing: border-box;
+  position: fixed;
+  color: var(--table-ui-ink);
+  border: 1px solid var(--table-ui-border);
+  border-radius: 2px;
+  background: var(--table-ui-paper);
+  box-shadow: 0 2px 5px #0003;
+  font: 13px/1.4 Arial, Helvetica, sans-serif;
+  backdrop-filter: none;
+}
+
+.editra-table-picker { z-index: 1200; padding: 8px; }
+.editra-table-picker .editra-table-grid {
+  grid-template-columns: repeat(var(--editra-grid-columns, 10), 14px);
+  gap: 2px;
+}
+.editra-table-picker .editra-table-grid-cell {
+  width: 14px;
+  height: 14px;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #c9cdd3;
+  border-radius: 0;
+  background: var(--table-ui-paper);
+  cursor: pointer;
+}
+.editra-table-picker .editra-table-grid-cell.is-selected,
+.editra-table-picker .editra-table-grid-cell:hover {
+  border-color: var(--table-ui-blue);
+  background: #dce9ff;
+}
+.editra-table-picker .editra-table-grid-cell:focus-visible {
+  outline: 2px solid var(--table-ui-blue);
+  outline-offset: 1px;
+}
+.editra-table-picker .editra-table-status {
+  margin-top: 5px;
+  color: var(--table-ui-ink);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.editra-table-balloon { z-index: 1100; width: max-content; max-width: calc(100vw - 16px); padding: 3px; }
+.editra-table-balloon[hidden] { display: none; }
+.editra-table-balloon::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 5px);
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  transform: rotate(45deg);
+  border-right: 1px solid var(--table-ui-border);
+  border-bottom: 1px solid var(--table-ui-border);
+  background: var(--table-ui-paper);
+}
+.editra-table-balloon.is-below::after {
+  top: -6px;
+  bottom: auto;
+  transform: rotate(225deg);
+}
+.editra-table-tools { display: flex; align-items: center; gap: 1px; }
+.editra-table-balloon button {
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  color: var(--table-ui-ink);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.editra-table-tools > button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 32px; padding: 5px 7px; }
+.editra-table-tools > button:nth-child(4) { margin-left: 3px; border-left-color: var(--table-ui-border); }
+.editra-table-balloon button:hover:not(:disabled) { color: var(--table-ui-ink); border-color: transparent; background: var(--table-ui-hover); }
+.editra-table-balloon button[aria-expanded="true"] { color: var(--table-ui-blue); background: #e6efff; }
+.editra-table-balloon button:disabled { opacity: .4; cursor: default; }
+.editra-table-balloon button:focus-visible,
+.editra-table-balloon input:focus,
+.editra-table-balloon select:focus { outline: 2px solid var(--table-ui-blue); outline-offset: -1px; }
+.editra-table-tools svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.editra-table-icon-accent { fill: currentColor; fill-opacity: .18; }
+.editra-table-chevron { font-size: 14px; line-height: 12px; }
+.editra-table-panel { position: fixed; z-index: 1200; box-sizing: border-box; width: 200px; max-width: calc(100vw - 16px); max-height: calc(100vh - 24px); overflow-y: auto; border: 1px solid var(--table-ui-border); border-radius: 2px; margin: 0; padding: 4px 0; color: var(--table-ui-ink); background: var(--table-ui-paper); box-shadow: 0 2px 5px #0003; }
+.editra-table-panel[role="menu"] > button { display: block; width: 100%; text-align: left; padding: 7px 12px; }
+.editra-table-properties { box-sizing: border-box; width: 310px; max-width: calc(100vw - 24px); padding: 12px; }
+.editra-table-properties-title { margin-bottom: 12px; font-size: 14px; font-weight: 600; }
+.editra-table-property-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.editra-table-property-fields label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 12px; }
+.editra-table-property-fields input,
+.editra-table-property-fields select { box-sizing: border-box; width: 100%; height: 32px; min-width: 0; padding: 4px 7px; border: 1px solid var(--table-ui-border); border-radius: 2px; color: var(--table-ui-ink); background: var(--table-ui-paper); font: inherit; }
+.editra-table-property-fields input::placeholder { color: #888; font-size: 11px; }
+.editra-table-color-control { position: relative; display: flex; }
+.editra-table-color-control input { padding-right: 30px; }
+.editra-table-color-control .editra-table-color-swatch { position: absolute; right: 5px; top: 6px; width: 20px; height: 20px; min-height: 0; padding: 0; border: 1px solid var(--table-ui-border); background: var(--swatch-color); }
+.editra-table-color-control .editra-table-color-swatch:hover { background: var(--swatch-color); border-color: var(--table-ui-blue); }
+.editra-table-color-palette { position: absolute; z-index: 2; top: 35px; right: 0; display: grid; grid-template-columns: repeat(4, 22px); gap: 5px; padding: 8px; border: 1px solid var(--table-ui-border); background: var(--table-ui-paper); box-shadow: 0 2px 5px #0003; }
+.editra-table-color-palette button { width: 22px; height: 22px; min-height: 0; padding: 0; border: 1px solid var(--table-ui-border); }
+.editra-table-color-palette button:hover { outline: 2px solid var(--table-ui-blue); }
+.editra-table-property-error { margin-top: 8px; color: #c62828; font-size: 12px; }
+.editra-table-property-error:empty { display: none; }
+.editra-table-property-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--table-ui-border); }
+.editra-table-property-actions .editra-table-save { color: #fff; background: var(--table-ui-blue); }
+.editra-table-property-actions .editra-table-save:hover { color: #fff; background: #165ed3; }
+
+:root[data-editra-theme-mode="dark"] .editra-table-picker,
+:root[data-editra-theme-mode="dark"] .editra-table-balloon {
+  --table-ui-paper: #262626;
+  --table-ui-ink: #eee;
+  --table-ui-border: #555;
+  --table-ui-hover: #3a3a3a;
+}
+@media print {
+  .editra-table-picker, .editra-table-balloon { display: none !important; }
+}

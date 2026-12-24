@@ -1587,8 +1587,21 @@ class EditraCore {
       register(name, () => this.dispatchCommand(name)),
     );
     ["accessibility", "about", "documentation", "shortcutKeys"].forEach((name) =>
-      register(name, (options = {}) => this.openHelpDialog(name, options)),
+      register(name, () => this.openHelpPage(name)),
     );
+  }
+
+  /** Opens the official help page without navigating away from the document. */
+  openHelpPage(type) {
+    const pages = {
+      accessibility: "accessibility.html",
+      about: "about.html",
+      documentation: "documentation.html",
+      shortcutKeys: "shortcut-keys.html",
+    };
+    if (!Object.prototype.hasOwnProperty.call(pages, type)) return false;
+    window.open(`https://www.editra.in/docs/${pages[type]}`, "_blank", "noopener,noreferrer");
+    return true;
   }
 
   /** Opens an accessible help, about, shortcut, or feedback dialog. */
@@ -1599,23 +1612,23 @@ class EditraCore {
         purpose:
           "Explains keyboard navigation, focus indicators, screen-reader labels, RTL support, and accessible editing practices.",
         links: [
-          ["Accessibility and compliance", "docs/COMPLIANCE.md"],
-          ["Help and keyboard guidance", "docs/HELP.md"],
+          ["Accessibility guidance", "docs/accessibility.html"],
+          ["Help and keyboard guidance", "docs/shortcut-keys.html"],
         ],
       },
       about: {
         title: "About Editra",
         purpose:
           "Editra is a modular, MIT-licensed WYSIWYG editor with centralized release metadata.",
-        links: [["Project overview", "docs/ABOUT.md"]],
+        links: [["Project overview", "docs/about.html"]],
       },
       documentation: {
         title: "Documentation",
         purpose:
           "Opens the feature guide and developer API reference for configuring and integrating Editra.",
         links: [
-          ["User guide", "docs/USER_GUIDE.md"],
-          ["API reference", "docs/API_REFERENCE.md"],
+          ["Documentation", "docs/documentation.html"],
+          ["API reference", "docs/api.html"],
         ],
       },
       shortcutKeys: {
@@ -1623,7 +1636,7 @@ class EditraCore {
         purpose:
           "Available shortcuts use Ctrl on Windows and Linux, or Cmd on macOS. Native clipboard behavior remains browser-controlled.",
         links: [
-          ["Shortcut reference", "docs/HELP.md"],
+          ["Shortcut reference", "docs/shortcut-keys.html"],
           ["Working shortcuts demo", "examples/shortcuts.html"],
         ],
       },
@@ -1667,7 +1680,7 @@ class EditraCore {
     links.className = "editra-help-links";
     definition.links.forEach(([label, path]) => {
       const link = document.createElement("a");
-      link.href = new URL(path, projectBase).href;
+      link.href = new URL(path, "https://www.editra.in/").href;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
       link.textContent = label;
@@ -3241,6 +3254,13 @@ class EditraCore {
       }
     });
     if (
+      this.editor.querySelector("table") &&
+      this.plugins.has("table") &&
+      !this.plugins.get("table").action
+    ) {
+      this.ensurePlugin("table");
+    }
+    if (
       this.editor.querySelector("[data-editra-document-part]") &&
       this.plugins.has("headerfooter") &&
       !this.plugins.get("headerfooter").action
@@ -4072,6 +4092,7 @@ class EditraCore {
       this.security.restoreDeferredStyles(this.editor);
       if (this.pendingCode === code) this.pendingCode = null;
       this.syncImportedDocumentLayout();
+      this.rehydrate();
       this.recordHistory();
       this.emitChange();
     });

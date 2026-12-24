@@ -149,8 +149,9 @@ Use Ctrl/Cmd+Z or Edit → Undo. Applications should also persist `getCode()` re
 | Move through table | Tab / Shift+Tab | Tab / Shift+Tab |
 | Delete selected object or table | Delete / Backspace | Delete / Backspace |
 
-The configurable **Help → Shortcut Keys** dialog presents this reference inside
-the editor and uses the same command registry as the keyboard handler.
+The configurable **Help → Shortcut Keys** command opens the official
+[shortcut reference](https://www.editra.in/docs/shortcut-keys.html) in a new tab.
+Shortcuts operate while the editor is active and depend on enabled commands.
 
 ## Support
 

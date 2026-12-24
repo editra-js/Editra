@@ -465,8 +465,8 @@ formatting. See the [Feature Guide](FEATURE_GUIDE.md) and
 
 ### Help
 
-Accessibility, About, Documentation, and Shortcut Keys open accessible dialogs with
-a clear explanation and direct documentation links. See the
+Accessibility, About, Documentation, and Shortcut Keys open the corresponding
+pages on `https://www.editra.in/` in a new tab while keeping your document open. See the
 [Feature Guide](FEATURE_GUIDE.md), [help](../examples/help.html), and
 [about](../examples/about.html).
 

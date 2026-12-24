@@ -141,7 +141,7 @@
           const withinSpan = column - cursor + 1;
           handle.style.left = `${
             rect.left -
-            wrapperRect.left +
+            wrapperRect.left + wrapper.scrollLeft +
             (rect.width * withinSpan) / Math.max(1, cell.colSpan)
           }px`;
         });
@@ -152,8 +152,9 @@
           const row = table.rows[index];
           if (row) {
             handle.style.top = `${
-              row.getBoundingClientRect().bottom - wrapperRect.top
+              row.getBoundingClientRect().bottom - wrapperRect.top + wrapper.scrollTop
             }px`;
+            handle.style.width = `${table.getBoundingClientRect().width}px`;
           }
         });
 
@@ -162,8 +163,8 @@
       );
       if (corner) {
         const tableRect = table.getBoundingClientRect();
-        corner.style.left = `${tableRect.right - wrapperRect.left}px`;
-        corner.style.top = `${tableRect.bottom - wrapperRect.top}px`;
+        corner.style.left = `${tableRect.right - wrapperRect.left + wrapper.scrollLeft}px`;
+        corner.style.top = `${tableRect.bottom - wrapperRect.top + wrapper.scrollTop}px`;
       }
     });
   }
@@ -176,8 +177,8 @@
     if (!corner) return;
     const wrapperRect = wrapper.getBoundingClientRect();
     const tableRect = table.getBoundingClientRect();
-    corner.style.left = `${tableRect.right - wrapperRect.left}px`;
-    corner.style.top = `${tableRect.bottom - wrapperRect.top}px`;
+    corner.style.left = `${tableRect.right - wrapperRect.left + wrapper.scrollLeft}px`;
+    corner.style.top = `${tableRect.bottom - wrapperRect.top + wrapper.scrollTop}px`;
   }
 
   /** Synchronizes the table's colgroup with its current visual columns. */
@@ -348,6 +349,7 @@
     core.selection = range.cloneRange();
     core.state.tableSelected = true;
     core.emitState();
+    if (table.rows[0]?.cells[0]) openContextMenu(core, state, table.rows[0].cells[0]);
     return table;
   }
 
@@ -604,10 +606,11 @@
       .querySelector(".editra-table-picker")
       ?.dispatchEvent(new CustomEvent("editra:close"));
 
-    const gridRows = Math.max(1, Number(options.gridRows) || 10);
-    const gridColumns = Math.max(1, Number(options.gridColumns) || 10);
+    const gridRows = Math.min(20, Math.max(1, Number(options.gridRows) || 8));
+    const gridColumns = Math.min(20, Math.max(1, Number(options.gridColumns) || 10));
     const picker = document.createElement("div");
     picker.className = "editra-table-picker";
+    picker.dataset.editraUi = "true";
     picker.setAttribute("role", "dialog");
     picker.setAttribute("aria-label", "Choose table size");
 
@@ -619,7 +622,7 @@
     const status = document.createElement("div");
     status.className = "editra-table-status";
     status.setAttribute("aria-live", "polite");
-    status.textContent = "Drag to select table size";
+    status.textContent = "Choose table size";
 
     const fragment = document.createDocumentFragment();
     for (let row = 1; row <= gridRows; row += 1) {
@@ -640,9 +643,9 @@
     document.body.append(picker);
 
     const trigger = core.toolbar.getButton("table");
-    const triggerRect = trigger?.getBoundingClientRect();
+    const triggerRect = (trigger || core.toolbar.element)?.getBoundingClientRect();
     if (triggerRect) {
-      const pickerWidth = Math.min(340, gridColumns * 22 + 32);
+      const pickerWidth = gridColumns * 16 + 18;
       picker.style.width = `${pickerWidth}px`;
       picker.style.left = `${Math.max(
         12,
@@ -650,7 +653,7 @@
       )}px`;
       picker.style.top = `${Math.min(
         triggerRect.bottom + 8,
-        innerHeight - 300,
+        Math.max(8, innerHeight - picker.offsetHeight - 8),
       )}px`;
     }
 
@@ -659,6 +662,8 @@
     let selectedColumns = 0;
     let unregister = () => {};
     let closed = false;
+    trigger?.setAttribute("aria-expanded", "true");
+    trigger?.setAttribute("aria-haspopup", "dialog");
 
     function gridCellFrom(target) {
       return target instanceof Element
@@ -671,7 +676,8 @@
       selectedRows = Number(gridCell.dataset.row);
       selectedColumns = Number(gridCell.dataset.column);
       core.scheduleUpdate("table-grid-highlight", () => {
-        status.textContent = `${selectedRows} x ${selectedColumns} table`;
+        if (closed) return;
+        status.textContent = `${selectedColumns} × ${selectedRows}`;
         grid.querySelectorAll(".editra-table-grid-cell").forEach((item) => {
           const active =
             Number(item.dataset.row) <= selectedRows &&
@@ -702,7 +708,7 @@
       const gridCell = gridCellFrom(event.target);
       if (gridCell) updateSelection(gridCell);
       dragging = false;
-      if (selectedRows && selectedColumns) {
+      if (gridCell && selectedRows && selectedColumns) {
         close();
         createAndInsertTable(core, selectedRows, selectedColumns);
       }
@@ -710,16 +716,26 @@
 
     function handleKeydown(event) {
       const gridCell = gridCellFrom(event.target);
-      if (event.key === "Escape") close();
-      else if (event.key === "Enter" && gridCell) {
+      if (event.key === "Escape") { close(); trigger?.focus(); }
+      else if ((event.key === "Enter" || event.key === " ") && gridCell) {
+        event.preventDefault();
         updateSelection(gridCell);
         close();
         createAndInsertTable(core, selectedRows, selectedColumns);
+      } else if (gridCell && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault();
+        const row = Math.max(1, Math.min(gridRows, Number(gridCell.dataset.row) + (event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0)));
+        const column = Math.max(1, Math.min(gridColumns, Number(gridCell.dataset.column) + (event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0)));
+        const next = grid.children[(row - 1) * gridColumns + column - 1];
+        gridCell.tabIndex = -1;
+        next.tabIndex = 0;
+        next.focus();
+        updateSelection(next);
       }
     }
 
     function handleOutside(event) {
-      if (!picker.contains(event.target) && event.target !== trigger) close();
+      if (!picker.contains(event.target) && !trigger?.contains(event.target)) close();
     }
 
     function close() {
@@ -732,6 +748,7 @@
       picker.removeEventListener("keydown", handleKeydown);
       picker.removeEventListener("editra:close", close);
       picker.remove();
+      trigger?.setAttribute("aria-expanded", "false");
       unregister();
     }
 
@@ -742,6 +759,7 @@
     picker.addEventListener("keydown", handleKeydown);
     picker.addEventListener("editra:close", close);
     unregister = core.registerCleanup(close);
+    grid.firstElementChild.focus({ preventScroll: true });
     return picker;
   }
 
@@ -755,52 +773,292 @@
     return openGridSelector(core, options);
   }
 
-  function openContextMenu(core, state, cell, x, y) {
+  // UI lives outside the editable document and never enters serialization/history.
+  function positionTableToolbar(core, state) {
+    const menu = state.contextMenu;
+    const cell = state.activeCell;
+    if (!menu || !cell?.isConnected) return;
+    const table = cell.closest("table");
+    const rect = table.getBoundingClientRect();
+    const cellRect = cell.getBoundingClientRect();
+    const editorRect = core.editor.getBoundingClientRect();
+    const viewport = core.toolbar.popupViewport();
+    menu.hidden = cellRect.bottom < Math.max(viewport.top, editorRect.top) || cellRect.top > Math.min(viewport.bottom, editorRect.bottom);
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const top = Math.max(viewport.top, Math.min(rect.top - height - 10, cellRect.top - height - 10));
+    const below = rect.top - height - 10 < Math.max(viewport.top, editorRect.top);
+    menu.classList.toggle("is-below", below);
+    menu.style.left = `${Math.max(viewport.left, Math.min(rect.left + (rect.width - width) / 2, viewport.right - width))}px`;
+    menu.style.top = `${Math.max(viewport.top, Math.min(below ? cellRect.bottom + 10 : top, viewport.bottom - height))}px`;
+    const panel = menu.querySelector(".editra-table-panel");
+    const trigger = menu.querySelector('[data-table-panel][aria-expanded="true"]');
+    if (panel && trigger) {
+      const anchor = trigger.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      const fitsBelow = anchor.bottom + panelRect.height + 2 <= viewport.bottom;
+      panel.style.left = `${Math.max(viewport.left, Math.min(anchor.left, viewport.right - panelRect.width))}px`;
+      panel.style.top = `${Math.max(viewport.top, Math.min(fitsBelow ? anchor.bottom + 2 : anchor.top - panelRect.height - 2, viewport.bottom - panelRect.height))}px`;
+    }
+  }
+
+  function tableIcon(kind) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const paths = {
+      column: ["M3 4h18v16H3z M9 4v16M15 4v16M3 10h18M3 15h18", "M9 4h6v16H9z"],
+      row: ["M3 4h18v16H3z M9 4v16M15 4v16M3 10h18M3 15h18", "M3 10h18v5H3z"],
+      merge: ["M3 4h18v16H3z M3 10h18M9 4v6M15 4v6M7 15h10m-3-3 3 3-3 3"],
+      properties: ["M3 4h16v15H3z M3 9h16M8 4v15M3 14h9M16 14v8M12 18h8"],
+      cell: ["M3 4h16v15H3z M3 9h16M8 4v15M3 14h9M16 14v8M12 18h8", "M8 9h11v5H8z"],
+      delete: ["M3 4h18v16H3z M3 10h18M9 4v16M15 4v6M14 14l7 7m0-7-7 7"],
+    };
+    paths[kind].forEach((data, index) => {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", data);
+      if (index) path.setAttribute("class", "editra-table-icon-accent");
+      svg.append(path);
+    });
+    return svg;
+  }
+
+  function openContextMenu(core, state, cell) {
     state.contextMenu?.remove();
     state.activeCell = cell;
-
     const menu = document.createElement("div");
-    menu.className = "editra-table-context-menu";
-    menu.setAttribute("role", "menu");
-    menu.innerHTML = core.security.trustedUIHTML(`
-      <div class="editra-table-context-title">Table cell</div>
-      <div class="editra-table-context-grid">
-        <button data-table-command="mergeCells" data-direction="horizontal">Merge right</button>
-        <button data-table-command="mergeCells" data-direction="vertical">Merge down</button>
-        <button data-table-command="splitCell">Split cell</button>
-        <button data-table-command="addRow">Add row</button>
-        <button data-table-command="deleteRow">Delete row</button>
-        <button data-table-command="addColumn">Add column</button>
-        <button data-table-command="deleteColumn">Delete column</button>
-        <button data-table-command="deleteTable">Delete table</button>
-      </div>
-      <div class="editra-table-context-section">Borders</div>
-      <div class="editra-table-context-actions">
-        <button data-table-command="setTableBorder" data-style="solid">Solid</button>
-        <button data-table-command="setTableBorder" data-style="dashed">Dashed</button>
-        <button data-table-command="setTableBorder" data-style="none">None</button>
-      </div>
-      <div class="editra-table-color-row">
-        <label>Border <input type="color" value="#1f1f1f" data-border-color></label>
-      </div>
-      <div class="editra-table-context-section">Alignment</div>
-      <div class="editra-table-context-actions">
-        <button data-table-command="setTableAlignment" data-alignment="left">Left</button>
-        <button data-table-command="setTableAlignment" data-alignment="center">Center</button>
-        <button data-table-command="setTableAlignment" data-alignment="right">Right</button>
-      </div>
-      <div class="editra-table-context-section">Background</div>
-      <div class="editra-table-color-row">
-        <label>Cell <input type="color" value="#fff2a8" data-color-scope="cell"></label>
-        <label>Row <input type="color" value="#e8f0ff" data-color-scope="row"></label>
-        <label>Column <input type="color" value="#f2eaff" data-color-scope="column"></label>
-      </div>
-    `, "table context menu");
+    menu.className = "editra-table-context-menu editra-table-balloon";
+    menu.dataset.editraUi = "true";
+    menu.setAttribute("role", "toolbar");
+    menu.setAttribute("aria-label", "Table tools");
+    const tools = document.createElement("div");
+    tools.className = "editra-table-tools";
+    [["column", "Column"], ["row", "Row"], ["merge", "Merge cells"], ["properties", "Table properties"], ["cell", "Cell properties"], ["delete", "Delete table"]].forEach(([kind, label]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      button.append(tableIcon(kind));
+      if (kind === "delete") button.dataset.tableCommand = "deleteTable";
+      else {
+        button.dataset.tablePanel = kind;
+        button.setAttribute("aria-haspopup", ["properties", "cell"].includes(kind) ? "dialog" : "menu");
+        button.setAttribute("aria-expanded", "false");
+      }
+      if (["column", "row", "merge"].includes(kind)) {
+        const arrow = document.createElement("span");
+        arrow.className = "editra-table-chevron";
+        arrow.textContent = "⌄";
+        button.append(arrow);
+      }
+      tools.append(button);
+    });
+    // Keep the editor range when using pointer-operated toolbar buttons.
+    tools.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("button")) { core.captureSelection(); event.preventDefault(); }
+    });
+    menu.append(tools);
     document.body.append(menu);
-    const rect = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(x, innerWidth - rect.width - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(y, innerHeight - rect.height - 8))}px`;
     state.contextMenu = menu;
+    positionTableToolbar(core, state);
+  }
+
+  function closeTablePanel(state) {
+    state.contextMenu?.querySelector(".editra-table-panel")?.remove();
+    state.contextMenu?.querySelectorAll("[data-table-panel]").forEach((button) => button.setAttribute("aria-expanded", "false"));
+  }
+
+  function openTablePanel(core, state, kind, trigger) {
+    const wasOpen = trigger.getAttribute("aria-expanded") === "true";
+    closeTablePanel(state);
+    if (wasOpen) return;
+    trigger.setAttribute("aria-expanded", "true");
+    const panel = document.createElement("div");
+    panel.className = "editra-table-panel";
+    panel.dataset.editraUi = "true";
+    state.contextMenu.append(panel);
+    if (["properties", "cell"].includes(kind)) {
+      renderTableProperties(core, state, panel, kind === "cell");
+    } else {
+      panel.setAttribute("role", "menu");
+      panel.setAttribute("aria-label", kind === "merge" ? "Merge cells" : `${kind === "row" ? "Row" : "Column"} actions`);
+      const actions = kind === "row" ? [["addRow", "Insert row above", "before"], ["addRow", "Insert row below", "after"], ["deleteRow", "Delete row"]]
+        : kind === "column" ? [["addColumn", "Insert column left", "before"], ["addColumn", "Insert column right", "after"], ["deleteColumn", "Delete column"]]
+          : [["mergeCells", "Merge cell right", "horizontal"], ["mergeCells", "Merge cell down", "vertical"], ["splitCell", "Split cell"]];
+      actions.forEach(([command, label, value]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.dataset.tableCommand = command;
+        button.setAttribute("role", "menuitem");
+        if (command === "mergeCells") button.dataset.direction = value;
+        else if (value) button.dataset.position = value;
+        const cell = state.activeCell;
+        button.disabled = command === "splitCell" ? cell.colSpan === 1 && cell.rowSpan === 1
+          : command === "deleteColumn" ? visualColumnCount(cell.closest("table")) <= 1
+            : command === "mergeCells" ? (value === "horizontal" ? !cell.nextElementSibling : !cell.closest("table").rows[cell.parentElement.rowIndex + cell.rowSpan]) : false;
+        panel.append(button);
+      });
+    }
+    positionTableToolbar(core, state);
+    panel.querySelector("input, select, button:not(:disabled)")?.focus({ preventScroll: true });
+  }
+
+  /** Additional presentation properties share the existing commit/history path. */
+  function setTablePresentation(core, options = {}) {
+    const cell = getCell(options);
+    const table = getTable(options) ?? getTable(cell);
+    if (!table || !core.editor.contains(table)) return false;
+    const target = options.scope === "cell" ? cell : table;
+    if (!target || !table.contains(target)) return false;
+    const properties = options.properties ?? {};
+    const allowed = ["width", "height", "borderWidth", "borderStyle", "borderColor", "backgroundColor", "padding", "textAlign", "verticalAlign", "marginLeft", "marginRight"];
+    for (const [key, value] of Object.entries(properties)) {
+      if (!allowed.includes(key) || (value !== "" && !global.CSS?.supports?.(key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`), value))) return false;
+    }
+    Object.entries(properties).forEach(([key, value]) => {
+      target.style[key] = value;
+      if (target === cell && key === "backgroundColor" && options.backgroundScope === "row") {
+        [...cell.parentElement.cells].forEach((item) => { item.style.backgroundColor = value; });
+      } else if (target === cell && key === "backgroundColor" && options.backgroundScope === "column") {
+        const column = visualColumnIndex(cell);
+        [...table.rows].forEach((row) => {
+          const item = findCellAtColumn(row, column)?.cell;
+          if (item) item.style.backgroundColor = value;
+        });
+      }
+      if (target === table && key.startsWith("border")) {
+        [...table.querySelectorAll("td, th")].filter((item) => item.closest("table") === table).forEach((item) => { item.style[key] = value; });
+      }
+    });
+    if (target === table) {
+      if (properties.borderStyle != null) table.dataset.editraBorder = properties.borderStyle;
+      if (properties.borderColor != null) table.dataset.editraBorderColor = properties.borderColor;
+    }
+    return commit(core, table);
+  }
+
+  function renderTableProperties(core, state, panel, isCell) {
+    const cell = state.activeCell;
+    const table = cell.closest("table");
+    const target = isCell ? cell : table;
+    const computed = getComputedStyle(target);
+    panel.classList.add("editra-table-properties");
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", isCell ? "Cell properties" : "Table properties");
+    const heading = document.createElement("div");
+    heading.className = "editra-table-properties-title";
+    heading.textContent = isCell ? "Cell properties" : "Table properties";
+    const form = document.createElement("form");
+    const fields = document.createElement("div");
+    fields.className = "editra-table-property-fields";
+    const initial = {};
+    function field(name, label, value, choices) {
+      const wrapper = document.createElement("label");
+      wrapper.textContent = label;
+      const input = document.createElement(choices ? "select" : "input");
+      input.name = name;
+      input.setAttribute("aria-label", label);
+      if (choices) choices.forEach(([key, text]) => {
+        const option = document.createElement("option");
+        option.value = key; option.textContent = text; input.append(option);
+      });
+      else { input.type = "text"; input.placeholder = name.includes("Color") ? "e.g. #ffffff" : "e.g. 100px or 50%"; }
+      input.value = value;
+      initial[name] = input.value;
+      if (name.includes("Color")) {
+        const control = document.createElement("div");
+        control.className = "editra-table-color-control";
+        const swatch = document.createElement("button");
+        swatch.type = "button";
+        swatch.className = "editra-table-color-swatch";
+        swatch.setAttribute("aria-label", `Choose ${label.toLowerCase()}`);
+        swatch.setAttribute("aria-expanded", "false");
+        swatch.style.setProperty("--swatch-color", value || "transparent");
+        input.addEventListener("input", () => {
+          if (!input.value || global.CSS.supports("color", input.value)) swatch.style.setProperty("--swatch-color", input.value || "transparent");
+        });
+        swatch.addEventListener("click", (event) => {
+          event.preventDefault();
+          const existing = control.querySelector(".editra-table-color-palette");
+          if (existing) { existing.remove(); swatch.setAttribute("aria-expanded", "false"); return; }
+          panel.querySelectorAll(".editra-table-color-palette").forEach((item) => item.remove());
+          panel.querySelectorAll(".editra-table-color-swatch").forEach((item) => item.setAttribute("aria-expanded", "false"));
+          const palette = document.createElement("div");
+          palette.className = "editra-table-color-palette";
+          palette.setAttribute("role", "group");
+          palette.setAttribute("aria-label", `${label} colors`);
+          [["#000000", "Black"], ["#4d4d4d", "Dim gray"], ["#999999", "Gray"], ["#e6e6e6", "Light gray"], ["#ffffff", "White"], ["#e64c4c", "Red"], ["#e6994c", "Orange"], ["#e6e64c", "Yellow"], ["#4ce64c", "Green"], ["#4ce6e6", "Aqua"], ["#4c4ce6", "Blue"], ["#e64ce6", "Purple"]].forEach(([color, title]) => {
+            const option = document.createElement("button");
+            option.type = "button"; option.title = title;
+            option.setAttribute("aria-label", title);
+            option.style.backgroundColor = color;
+            option.addEventListener("click", (click) => {
+              click.preventDefault(); input.value = color;
+              input.dispatchEvent(new Event("input", { bubbles: true }));
+              palette.remove(); swatch.setAttribute("aria-expanded", "false"); input.focus();
+            });
+            palette.append(option);
+          });
+          control.append(palette); swatch.setAttribute("aria-expanded", "true");
+          palette.querySelector("button").focus();
+        });
+        control.append(input, swatch); wrapper.append(control);
+      } else wrapper.append(input);
+      fields.append(wrapper);
+    }
+    field("borderStyle", "Border style", (isCell ? cell.style.borderStyle : table.dataset.editraBorder) || "solid", [["none", "None"], ["solid", "Solid"], ["dashed", "Dashed"], ["dotted", "Dotted"], ["double", "Double"]]);
+    field("borderColor", "Border color", (isCell ? cell.style.borderColor : table.dataset.editraBorderColor) || "#1f1f1f");
+    field("borderWidth", "Border width", cell.style.borderWidth || getComputedStyle(cell).borderTopWidth);
+    field("backgroundColor", "Background", target.style.backgroundColor || "");
+    field("width", "Width", target.style.width || "");
+    field("height", "Height", target.style.height || "");
+    if (isCell) {
+      field("padding", "Padding", cell.style.padding || computed.paddingTop);
+      field("textAlign", "Horizontal alignment", ["left", "center", "right", "justify"].includes(computed.textAlign) ? computed.textAlign : "left", [["left", "Left"], ["center", "Center"], ["right", "Right"], ["justify", "Justify"]]);
+      field("verticalAlign", "Vertical alignment", computed.verticalAlign, [["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]]);
+      field("backgroundScope", "Apply background to", "cell", [["cell", "Cell"], ["row", "Row"], ["column", "Column"]]);
+    } else {
+      field("tableAlignment", "Table alignment", table.style.marginLeft === "auto" ? table.style.marginRight === "auto" ? "center" : "right" : "left", [["left", "Left"], ["center", "Center"], ["right", "Right"]]);
+    }
+    const error = document.createElement("div");
+    error.className = "editra-table-property-error";
+    error.setAttribute("role", "alert");
+    const actions = document.createElement("div");
+    actions.className = "editra-table-property-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button"; cancel.textContent = "Cancel";
+    cancel.addEventListener("click", () => { closeTablePanel(state); core.focus(); core.restoreSelection(); positionTableToolbar(core, state); });
+    const save = document.createElement("button");
+    save.type = "submit"; save.textContent = "Save"; save.className = "editra-table-save";
+    actions.append(cancel, save);
+    form.append(fields, error, actions);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const properties = {};
+      let backgroundScope = "cell";
+      for (const input of fields.querySelectorAll("input, select")) {
+        let value = input.value.trim();
+        if (input.name === "backgroundScope") { backgroundScope = value; continue; }
+        if (value === initial[input.name]) continue;
+        if (input.name === "tableAlignment") {
+          properties.marginLeft = value === "left" ? "0px" : "auto";
+          properties.marginRight = value === "right" ? "0px" : "auto";
+          continue;
+        }
+        if (/^(width|height|padding|borderWidth)$/.test(input.name) && /^\d+(\.\d+)?$/.test(value)) value += "px";
+        const cssName = input.name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+        if (value && !global.CSS.supports(cssName, value)) { error.textContent = `Enter a valid ${input.name.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}.`; input.focus(); return; }
+        properties[input.name] = value;
+      }
+      if (backgroundScope !== "cell" && !Object.hasOwn(properties, "backgroundColor")) properties.backgroundColor = fields.querySelector('[name="backgroundColor"]').value.trim();
+      if (Object.keys(properties).length && core.executeCommand("setTablePresentation", { cell, table, scope: isCell ? "cell" : "table", backgroundScope, properties }) === false) {
+        error.textContent = "These properties could not be applied."; return;
+      }
+      closeTablePanel(state);
+      core.focus(); core.restoreSelection(); positionTableToolbar(core, state);
+    });
+    panel.append(heading, form);
   }
 
   /** Installs table commands, interaction listeners, hydration, and cleanup. */
@@ -826,6 +1084,7 @@
       setTableBorderColor: (options) => setTableBorderColor(core, options),
       setCellBackground: (options) => setCellBackground(core, options),
       setTableAlignment: (options) => setTableAlignment(core, options),
+      setTablePresentation: (options) => setTablePresentation(core, options),
       selectTable: (options) => selectTable(core, state, options),
       deleteTable: (options) => deleteTable(core, state, options),
       tableStressTest: async (options = {}) => {
@@ -915,6 +1174,13 @@
       table.style.width = `${initialTableWidth}px`;
       if (axis === "corner") {
         table.style.height = `${initialTableHeight}px`;
+      } else if (axis === "row") {
+        // A fixed table height redistributes space when a row shrinks. Preserve
+        // the measured rows and let the table follow their combined height.
+        rows.forEach((row, rowIndex) => {
+          row.style.height = `${initialRowHeights[rowIndex]}px`;
+        });
+        table.style.height = "auto";
       }
       wrapper.classList.add("is-table-resizing", `is-resizing-${axis}`);
       handle.setPointerCapture?.(pointerId);
@@ -1041,28 +1307,57 @@
         core.state.tableSelected = false;
       }
       if (!objectInteraction) core.clearObjectSelection();
+      if (!objectInteraction && core.editor.contentEditable !== "false") openContextMenu(core, state, cell);
     }
 
     function handleContextMenu(event) {
       const cell = event.target.closest?.("td, th");
-      if (!cell || !core.editor.contains(cell)) return;
+      if (!cell || !core.editor.contains(cell) || core.editor.contentEditable === "false") return;
       event.preventDefault();
       openContextMenu(core, state, cell, event.clientX, event.clientY);
     }
 
     function handleContextClick(event) {
+      const panelButton = event.target.closest?.("[data-table-panel]");
+      if (panelButton && state.contextMenu?.contains(panelButton)) {
+        openTablePanel(core, state, panelButton.dataset.tablePanel, panelButton);
+        return;
+      }
       const button = event.target.closest?.("[data-table-command]");
       if (!button || !state.contextMenu?.contains(button)) return;
       const command = button.dataset.tableCommand;
+      const table = state.activeCell?.closest("table");
+      const rowIndex = state.activeCell?.parentElement.rowIndex ?? 0;
+      const columnIndex = state.activeCell?.cellIndex ?? 0;
+      if (state.selectedTable) {
+        state.selectedTable.closest(".editra-table-frame")?.classList.remove("is-table-selected");
+        state.selectedTable = null;
+        core.state.tableSelected = false;
+      }
+      core.restoreSelection();
       core.executeCommand(command, {
         cell: state.activeCell,
         table: state.activeCell?.closest("table"),
         direction: button.dataset.direction,
         style: button.dataset.style,
         alignment: button.dataset.alignment,
+        position: button.dataset.position,
       });
-      state.contextMenu.remove();
-      state.contextMenu = null;
+      closeTablePanel(state);
+      if (!state.activeCell?.isConnected) {
+        const row = table?.rows[Math.min(rowIndex, table.rows.length - 1)];
+        state.activeCell = row?.cells[Math.min(columnIndex, row.cells.length - 1)] ?? null;
+      }
+      if (table?.isConnected && state.activeCell) {
+        const range = document.createRange();
+        range.selectNodeContents(state.activeCell);
+        range.collapse(true);
+        core.selection = range;
+        core.focus(); core.restoreSelection();
+        positionTableToolbar(core, state);
+      } else {
+        state.contextMenu?.remove(); state.contextMenu = null;
+      }
     }
 
     function handleColor(event) {
@@ -1086,7 +1381,8 @@
     function handleOutside(event) {
       if (
         state.selectedTable &&
-        !event.target.closest?.(".editra-table-frame")
+        !event.target.closest?.(".editra-table-frame") &&
+        !state.contextMenu?.contains(event.target)
       ) {
         state.selectedTable
           .closest(".editra-table-frame")
@@ -1097,16 +1393,38 @@
       }
       if (
         state.contextMenu &&
-        !state.contextMenu.contains(event.target)
+        !state.contextMenu.contains(event.target) &&
+        !core.editor.contains(event.target)
       ) {
         state.contextMenu.remove();
         state.contextMenu = null;
+        state.activeCell = null;
       }
+    }
+
+    function handleSelectionChange() {
+      if (state.contextMenu?.contains(document.activeElement)) return;
+      if (core.toolbar.popup || core.menubar?.openMenu || core.menubar?.chooser) return;
+      if (state.selectedTable?.isConnected) { positionTableToolbar(core, state); return; }
+      const anchor = global.getSelection()?.anchorNode;
+      const element = anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement;
+      const cell = element?.closest?.("td, th");
+      if (cell && core.editor.contains(cell) && core.editor.contentEditable !== "false") {
+        if (state.activeCell !== cell) openContextMenu(core, state, cell);
+        else positionTableToolbar(core, state);
+      } else if (element && core.editor.contains(element)) {
+        state.contextMenu?.remove(); state.contextMenu = null; state.activeCell = null;
+      }
+    }
+
+    function handleViewportChange() {
+      core.scheduleUpdate("table-toolbar-position", () => positionTableToolbar(core, state));
     }
 
     function handleKeydown(event) {
       if (
         event.key === "Tab" &&
+        !state.contextMenu?.contains(event.target) &&
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey
@@ -1145,6 +1463,7 @@
       }
       if (
         (event.key === "Delete" || event.key === "Backspace") &&
+        !state.contextMenu?.contains(event.target) &&
         state.selectedTable?.isConnected
       ) {
         event.preventDefault();
@@ -1153,8 +1472,28 @@
         return;
       }
       if (event.key === "Escape" && state.contextMenu) {
-        state.contextMenu.remove();
-        state.contextMenu = null;
+        event.preventDefault();
+        if (state.contextMenu.querySelector(".editra-table-panel")) {
+          closeTablePanel(state); positionTableToolbar(core, state);
+          core.focus(); core.restoreSelection();
+        } else {
+          state.contextMenu.remove(); state.contextMenu = null;
+          core.focus(); core.restoreSelection();
+        }
+      }
+      if (event.altKey && event.key === "F10" && state.activeCell?.isConnected) {
+        event.preventDefault();
+        if (!state.contextMenu) openContextMenu(core, state, state.activeCell);
+        state.contextMenu.querySelector("button").focus();
+      }
+      if (state.contextMenu?.contains(event.target) && !event.target.matches("input, select, textarea")) {
+        const group = event.target.closest('[role="menu"], .editra-table-tools');
+        if (group && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+          event.preventDefault();
+          const buttons = [...group.querySelectorAll("button:not(:disabled)")];
+          const index = buttons.indexOf(event.target);
+          buttons[(index + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+        }
       }
     }
 
@@ -1169,6 +1508,7 @@
           state.selectedTable = null;
           core.state.tableSelected = false;
         }
+        positionTableToolbar(core, state);
       });
     });
     observer.observe(core.editor, { childList: true, subtree: true });
@@ -1180,6 +1520,9 @@
     document.addEventListener("change", handleColor);
     document.addEventListener("pointerdown", handleOutside);
     document.addEventListener("keydown", handleKeydown, true);
+    document.addEventListener("selectionchange", handleSelectionChange);
+    document.addEventListener("scroll", handleViewportChange, true);
+    global.addEventListener("resize", handleViewportChange);
 
     core.registerCleanup(() => {
       state.activeDragCleanup?.();
@@ -1192,6 +1535,9 @@
       document.removeEventListener("change", handleColor);
       document.removeEventListener("pointerdown", handleOutside);
       document.removeEventListener("keydown", handleKeydown, true);
+      document.removeEventListener("selectionchange", handleSelectionChange);
+      document.removeEventListener("scroll", handleViewportChange, true);
+      global.removeEventListener("resize", handleViewportChange);
       state.unregisterCommands.forEach((unregister) => unregister());
       installations.delete(core);
     });

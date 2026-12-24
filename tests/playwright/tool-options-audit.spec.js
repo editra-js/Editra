@@ -33,6 +33,7 @@ test("every rendered toolbar and menu tool has a command handler and valid choic
     const invalidMenuChoosers = menu
       .filter((item) => item.classList.contains("has-submenu"))
       .filter((item) => {
+        if (editor.toolbar.isPopupCommand(item.dataset.command)) return !editor.commands.has(item.dataset.command);
         const control = editor.menubar.controlFor(item);
         return !control ||
           !["select", "color"].includes(control.type) ||

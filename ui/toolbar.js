@@ -6,6 +6,10 @@
 (function (global) {
   "use strict";
 
+  const POPUP_COMMANDS = new Set(["insertTable", "insertImage", "insertVideo", "media", "link", "insertHeader", "insertFooter", "insertEmoji", "special-characters", "insertBarcode", "insertQrCode", "findReplace", "insertMergeField", "addComment", "viewRevisionHistory", "help", "accessibilityHelp", "feedback"]);
+  const POPUP_SELECTOR = ".editra-table-picker,.editra-media-dialog,.editra-help-dialog,.editra-emoji-picker,.editra-productivity-overlay,.editra-comment-composer,.editra-revision-overlay";
+  const COLOR_SWATCHES = Object.freeze(["#ffffff", "#000000", "#7f7f7f", "#d9e1f2", "#f2f2f2", "#44546a", "#5b9bd5", "#ed7d31", "#a5a5a5", "#ffc000", "#4472c4", "#70ad47", "#7357d6", "#2864dc", "#157347", "#b42332", "#d97706", "#fff176", "#fff2a8", "#dbeafe", "#dcfce7", "#fce7f3", "#c00000", "#ff0000", "#ffff00", "#92d050", "#00b0f0", "#0070c0", "#002060", "#7030a0"]);
+
   const toolbarScript = document.currentScript;
   const defaultIconBase = new URL(
     "../assets/icons/",
@@ -82,6 +86,24 @@
       this.pendingControlValues = new WeakMap();
       this.controlsWithPointerSelection = new WeakSet();
       this.pointerSelections = new WeakMap();
+      this.popup = null;
+      this.popupRequest = 0;
+      this.handleControlKeydown = this.handleControlKeydown.bind(this);
+      // Preserve the original prompt API; menu choices supply the same display value.
+      const zoomCommand = core.commands.get("zoom");
+      if (zoomCommand?.source === "core") {
+        this.originalZoomCommand = zoomCommand;
+        this.zoomHandler = (requested) => {
+          if (requested === undefined) return zoomCommand.handler();
+          const value = Number(requested);
+          if (!Number.isFinite(value)) return false;
+          const zoom = Math.min(200, Math.max(50, value));
+          this.card.dataset.zoom = String(zoom);
+          core.editor.style.fontSize = `${zoom}%`;
+          return true;
+        };
+        this.unregisterZoom = core.registerCommand("zoom", this.zoomHandler, zoomCommand);
+      }
 
       this.element = document.createElement("div");
       this.element.className = "editra-toolbar";
@@ -156,6 +178,7 @@
       this.element.addEventListener("input", this.handleInput);
       this.element.addEventListener("change", this.handleChange);
       this.element.addEventListener("focusout", this.handleFocusOut);
+      this.element.addEventListener("keydown", this.handleControlKeydown);
       core.notifyUI("toolbarBuild", {
         element: this.element,
         tools: [...this.buttons.keys()],
@@ -289,25 +312,21 @@
         }
       }
       if (control.closest("button[data-command]")) event.preventDefault();
+      // Keep native controls and their change handlers; replace only their picker UI.
+      if (control.matches("select, input[type='color']") || stateControl.classList.contains("editra-color-tool")) event.preventDefault();
     }
 
     /** Resolves and executes a toolbar button command. */
     handleClick(event) {
       const control = event.target.closest("[data-command]");
       if (!control || !this.element.contains(control)) return;
-      if (control.matches("select, input[type='color']")) return;
       const command = control.dataset.command;
-      if (control.classList.contains("editra-color-tool")) {
-        const definition = this.controls.get(command);
-        if (this.core.menubar && definition) {
-          this.core.menubar.openChooser(control, definition);
-        } else {
-          control.querySelector("input[type='color']")?.click();
-        }
+      if (control.matches("select, input[type='color']") || control.classList.contains("editra-color-tool")) {
+        this.openControlMenu(control.closest(".editra-color-tool") || control);
         return;
       }
       this.core.restoreSelection();
-      this.core.executeCommand(
+      this.runUICommand(
         command,
         command === "insertEmoji" || command === "special-characters"
           ? {
@@ -315,7 +334,213 @@
               explicit: command === "special-characters",
             }
           : undefined,
+        control,
       );
+    }
+
+    /** Identifies commands whose interactive result is an editor-owned panel. */
+    isPopupCommand(command) {
+      return POPUP_COMMANDS.has(command);
+    }
+
+    /** Wraps the existing command result without changing its arguments or data. */
+    runUICommand(command, args, anchor, options = {}) {
+      if (!this.isPopupCommand(command)) return this.core.executeCommand(command, args);
+      this.closePopup();
+      const request = ++this.popupRequest;
+      const existingPanels = new Set(document.querySelectorAll(POPUP_SELECTOR));
+      const result = this.core.executeCommand(command, args);
+      const present = (panel) => {
+        // Some existing commands return a boolean while creating their dialog.
+        if (!(panel instanceof HTMLElement) || !panel.matches(POPUP_SELECTOR)) panel = [...document.querySelectorAll(POPUP_SELECTOR)].find((item) => !existingPanels.has(item));
+        if (!panel) return;
+        if (request !== this.popupRequest || this.core.destroyed || !anchor.isConnected || (options.submenu && anchor.closest(".editra-menu-list")?.hidden)) {
+          panel.dispatchEvent(new CustomEvent("editra:close")); return;
+        }
+        this.mountPopup(panel, anchor, options);
+      };
+      if (result?.then) result.then(present).catch(() => {});
+      else present(result);
+      return result;
+    }
+
+    /** Keeps a linked dropdown attached to its trigger through scroll and resize. */
+    popupViewport() {
+      const viewport = global.visualViewport;
+      const style = getComputedStyle(document.documentElement);
+      const margin = (side) => Math.max(8, Number.parseFloat(style.getPropertyValue(`--editra-ui-safe-${side}`)) || 0);
+      return {
+        left: (viewport?.offsetLeft ?? 0) + margin("left"),
+        top: (viewport?.offsetTop ?? 0) + margin("top"),
+        right: (viewport?.offsetLeft ?? 0) + (viewport?.width ?? innerWidth) - margin("right"),
+        bottom: (viewport?.offsetTop ?? 0) + (viewport?.height ?? innerHeight) - margin("bottom"),
+      };
+    }
+
+    positionPopup() {
+      const state = this.popup;
+      if (!state?.panel.isConnected || !state.anchor.isConnected) return;
+      const { panel, anchor, submenu } = state;
+      const { left: leftEdge, top: topEdge, right: rightEdge, bottom: bottomEdge } = this.popupViewport();
+      panel.style.maxWidth = `${rightEdge - leftEdge}px`;
+      panel.style.maxHeight = `${bottomEdge - topEdge}px`;
+      const rect = anchor.getBoundingClientRect();
+      const bounds = panel.getBoundingClientRect();
+      let left = rect.left;
+      let top = rect.bottom + 2;
+      if (submenu) {
+        const parent = anchor.closest(".editra-menu-list")?.getBoundingClientRect() || rect;
+        left = parent.right - 1;
+        if (left + bounds.width > rightEdge) left = parent.left - bounds.width + 1;
+        top = rect.top;
+      } else if (top + bounds.height > bottomEdge && rect.top - bounds.height >= topEdge) top = rect.top - bounds.height - 2;
+      panel.style.left = `${Math.round(Math.max(leftEdge, Math.min(left, rightEdge - bounds.width)))}px`;
+      panel.style.top = `${Math.round(Math.max(topEdge, Math.min(top, bottomEdge - bounds.height)))}px`;
+    }
+
+    mountPopup(panel, anchor, options = {}) {
+      this.closePopup();
+      const focused = panel.contains(document.activeElement) ? document.activeElement : null;
+      const backdrop = panel.previousElementSibling;
+      if (panel.classList.contains("editra-header-footer-dialog") && backdrop?.classList.contains("editra-dialog-backdrop")) backdrop.remove();
+      if (panel.parentElement !== document.body) document.body.append(panel);
+      panel.classList.add("editra-anchored-popup");
+      panel.dataset.editraUi = "true";
+      panel.dataset.editraSubmenu = String(Boolean(options.submenu));
+      panel.setAttribute("aria-modal", "false");
+      panel.style.position = "fixed";
+      panel.style.right = "auto"; panel.style.bottom = "auto";
+      panel.style.transform = "none";
+      anchor.setAttribute("aria-expanded", "true");
+      const state = { panel, anchor, submenu: options.submenu, cleanup: null };
+      this.popup = state;
+      const reposition = () => this.core.scheduleUpdate("linked-popup-position", () => this.positionPopup());
+      const outside = (event) => {
+        if (!panel.contains(event.target) && !anchor.contains(event.target) && !(state.submenu && this.core.menubar?.openMenuList?.contains(event.target))) this.closePopup();
+      };
+      const keydown = (event) => {
+        if ((event.key === "Escape" || (state.submenu && event.key === "ArrowLeft" && !event.target.matches("input,textarea,select"))) && panel.contains(event.target)) {
+          event.preventDefault(); event.stopPropagation(); this.closePopup("back"); anchor.focus({ preventScroll: true });
+        }
+      };
+      const handleClose = () => { if (this.popup === state) this.closePopup(); };
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        observer.disconnect(); sizeObserver?.disconnect();
+        document.removeEventListener("scroll", reposition, true);
+        global.removeEventListener("resize", reposition);
+        global.visualViewport?.removeEventListener("resize", reposition);
+        global.visualViewport?.removeEventListener("scroll", reposition);
+        document.removeEventListener("pointerdown", outside);
+        panel.removeEventListener("keydown", keydown, true);
+        panel.removeEventListener("editra:close", handleClose);
+        anchor.setAttribute("aria-expanded", "false");
+        if (this.popup === state) this.popup = null;
+        options.onClose?.(panel, state.reason);
+      };
+      const observer = new MutationObserver(() => { if (!panel.isConnected) cleanup(); });
+      observer.observe(document.body, { childList: true });
+      const sizeObserver = global.ResizeObserver ? new ResizeObserver(reposition) : null;
+      sizeObserver?.observe(panel);
+      state.cleanup = cleanup;
+      document.addEventListener("scroll", reposition, true);
+      global.addEventListener("resize", reposition);
+      global.visualViewport?.addEventListener("resize", reposition);
+      global.visualViewport?.addEventListener("scroll", reposition);
+      document.addEventListener("pointerdown", outside);
+      panel.addEventListener("keydown", keydown, true);
+      panel.addEventListener("editra:close", handleClose);
+      state.keydown = keydown;
+      this.positionPopup();
+      focused?.focus({ preventScroll: true });
+      options.onOpen?.(panel);
+    }
+
+    closePopup(reason = "close") {
+      this.popupRequest += 1;
+      const state = this.popup;
+      if (!state) return;
+      this.popup = null;
+      state.reason = reason;
+      state.panel.removeEventListener("keydown", state.keydown, true);
+      state.panel.dispatchEvent(new CustomEvent("editra:close"));
+      state.panel.remove();
+      state.cleanup();
+    }
+
+    openControlMenu(control) {
+      if (control.disabled) return;
+      if (this.popup?.anchor === control) { this.closePopup(); return; }
+      this.core.menubar?.closeMenus();
+      this.core.captureSelection();
+      const savedRange = this.core.selection?.cloneRange();
+      const input = control.matches("select") ? control : control.querySelector("input[type='color']");
+      if (!input) return;
+      const panel = document.createElement("div");
+      panel.className = "editra-control-menu";
+      const isColor = input.getAttribute("type") === "color";
+      if (isColor) panel.classList.add("editra-menu-chooser", `editra-menu-chooser--${input.dataset.command.toLowerCase().replace(/[^a-z0-9]/g, "")}`);
+      panel.setAttribute("role", isColor ? "dialog" : "listbox");
+      panel.setAttribute("aria-label", control.getAttribute("aria-label") || input.getAttribute("aria-label"));
+      const choices = document.createElement("div");
+      choices.className = isColor ? "editra-menu-color-grid" : "editra-menu-option-list";
+      const values = isColor ? [input.dataset.command === "setForeColor" ? ["#000000", "Automatic"] : ["transparent", "No Fill"], ...[...new Set([...COLOR_SWATCHES, "#e64c4c", "#e6994c", "#e6e64c", "#4ce64c", "#4ce6e6", "#4c4ce6", "#e64ce6"])].map((color) => [color, color])] : [...input.options].map((option) => [option.value, option.textContent]);
+      const apply = (value) => {
+        if (savedRange && this.core.isRangeInside(savedRange)) this.core.selection = savedRange.cloneRange();
+        this.core.restoreSelection();
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        this.pendingControlValues.set(control, value);
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        this.closePopup();
+      };
+      values.forEach(([value, label]) => {
+        const button = document.createElement("button");
+        button.type = "button"; button.dataset.controlValue = value; button.tabIndex = -1;
+        button.setAttribute("role", isColor ? "button" : "option");
+        if (isColor) {
+          button.dataset.menuValue = value;
+          button.style.setProperty("--editra-choice-color", value === "transparent" ? "#ffffff" : value);
+          button.setAttribute("aria-label", label); button.title = label;
+          if (value === "transparent") button.classList.add("editra-color-no-fill");
+        }
+        else { button.textContent = label; button.setAttribute("aria-selected", String(value === input.value)); }
+        button.classList.toggle("is-selected", value === input.value);
+        button.addEventListener("click", () => apply(value));
+        choices.append(button);
+      });
+      panel.append(choices);
+      if (isColor) {
+        const advancedLabel = document.createElement("label");
+        advancedLabel.className = "editra-advanced-color";
+        advancedLabel.textContent = "Advanced color";
+        const advanced = document.createElement("input");
+        advanced.type = "color"; advanced.value = input.value;
+        advanced.setAttribute("aria-label", "Custom color");
+        advanced.addEventListener("change", () => apply(advanced.value));
+        advancedLabel.append(advanced); panel.append(advancedLabel);
+      }
+      panel.addEventListener("keydown", (event) => {
+        if (event.key === "Tab" && !isColor) { this.closePopup("back"); control.focus(); return; }
+        if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const buttons = [...choices.querySelectorAll("button")];
+        const index = buttons.indexOf(document.activeElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (["ArrowUp", "ArrowLeft"].includes(event.key) ? -1 : 1) + buttons.length) % buttons.length;
+        buttons[next]?.focus();
+      });
+      document.body.append(panel);
+      this.mountPopup(panel, control);
+      (choices.querySelector(".is-selected") || choices.firstElementChild)?.focus({ preventScroll: true });
+    }
+
+    handleControlKeydown(event) {
+      const control = event.target.closest("select, .editra-color-tool");
+      if (control && ["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+        event.preventDefault(); this.openControlMenu(control);
+      }
     }
 
     /** Saves the value before a queued state refresh can rewrite the control. */
@@ -486,6 +711,13 @@
 
     /** Releases toolbar listeners and removes the generated editor card. */
     destroy() {
+      this.popupRequest += 1;
+      this.closePopup();
+      if (this.core.commands.get("zoom")?.handler === this.zoomHandler) {
+        this.unregisterZoom?.();
+        this.core.commands.set("zoom", this.originalZoomCommand);
+      }
+      this.element.removeEventListener("keydown", this.handleControlKeydown);
       this.element.removeEventListener("pointerdown", this.preserveSelection);
       this.element.removeEventListener("click", this.handleClick);
       this.element.removeEventListener("input", this.handleInput);
@@ -504,4 +736,5 @@
   }
 
   global.EditraToolbar = Toolbar;
+  Toolbar.colorSwatches = COLOR_SWATCHES;
 })(window);
