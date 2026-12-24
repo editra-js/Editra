@@ -308,7 +308,7 @@
         this.interactingControl = stateControl;
         this.controlsWithPointerSelection.add(stateControl);
         if (this.core.selection && this.core.isRangeInside(this.core.selection)) {
-          this.pointerSelections.set(stateControl, this.core.selection.cloneRange());
+          this.pointerSelections.set(stateControl, this.core.snapshotRange(this.core.selection));
         }
       }
       if (control.closest("button[data-command]")) event.preventDefault();
@@ -475,7 +475,7 @@
       if (this.popup?.anchor === control) { this.closePopup(); return; }
       this.core.menubar?.closeMenus();
       this.core.captureSelection();
-      const savedRange = this.core.selection?.cloneRange();
+      const savedRange = this.core.snapshotRange();
       const input = control.matches("select") ? control : control.querySelector("input[type='color']");
       if (!input) return;
       const panel = document.createElement("div");
@@ -488,8 +488,7 @@
       choices.className = isColor ? "editra-menu-color-grid" : "editra-menu-option-list";
       const values = isColor ? [input.dataset.command === "setForeColor" ? ["#000000", "Automatic"] : ["transparent", "No Fill"], ...[...new Set([...COLOR_SWATCHES, "#e64c4c", "#e6994c", "#e6e64c", "#4ce64c", "#4ce6e6", "#4c4ce6", "#e64ce6"])].map((color) => [color, color])] : [...input.options].map((option) => [option.value, option.textContent]);
       const apply = (value) => {
-        if (savedRange && this.core.isRangeInside(savedRange)) this.core.selection = savedRange.cloneRange();
-        this.core.restoreSelection();
+        if (savedRange && !this.core.restoreSelection(savedRange)) return;
         input.value = value;
         input.dispatchEvent(new Event("input", { bubbles: true }));
         this.pendingControlValues.set(control, value);
@@ -569,17 +568,9 @@
       // browser-created caret; it is the reason list/font options sometimes
       // affected only the second line. Keyboard/programmatic changes without a
       // pointer capture may still use their current live editor selection.
-      const selection = global.getSelection();
-      if (pointerSelection && this.core.isRangeInside(pointerSelection)) {
-        this.core.selection = pointerSelection.cloneRange();
-      } else if (
-        !hasPointerSelection &&
-        selection?.rangeCount &&
-        this.core.isRangeInside(selection.getRangeAt(0))
-      ) {
-        this.core.captureSelection();
-      }
-      this.core.restoreSelection();
+      if (!hasPointerSelection) this.core.captureSelection();
+      const saved = pointerSelection || this.core.selection;
+      if (saved && !this.core.restoreSelection(saved)) return;
       this.core.executeCommand(control.dataset.command, value);
     }
 
@@ -725,6 +716,8 @@
       this.element.removeEventListener("focusout", this.handleFocusOut);
       this.interactingControl = null;
       this.pendingControlValues = new WeakMap();
+      this.controlsWithPointerSelection = new WeakSet();
+      this.pointerSelections = new WeakMap();
       this.buttons.clear();
       this.controls.clear();
 

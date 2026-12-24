@@ -72,19 +72,14 @@
       });
       row.parentElement.append(clone);
       focusCell(core, clone.querySelector("th,td"));
-      core.recordHistory();
-      core.scheduleUpdate("shortcut-table-row", () => core.emitChange());
-      return true;
+      return core.commitEdit();
     }
     return false;
   }
 
   function insertTab(core) {
-    core.restoreSelection();
-    const selection = global.getSelection();
-    if (!selection?.rangeCount) return false;
-    const range = selection.getRangeAt(0);
-    if (!core.isRangeInside(range)) return false;
+    const range = core.commandRange();
+    if (!range) return false;
     range.deleteContents();
     const tab = document.createElement("span");
     tab.className = "editra-tab";
@@ -106,12 +101,8 @@
     range.insertNode(tab);
     range.setStartAfter(tab);
     range.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    core.selection = range.cloneRange();
-    core.recordHistory();
-    core.scheduleUpdate("shortcut-tab", () => core.emitChange());
-    return true;
+    core.restoreSelection(range);
+    return core.commitEdit();
   }
 
   function handleKeydown(core, event) {
@@ -150,7 +141,7 @@
         !global.getSelection()?.isCollapsed
       ) {
         event.preventDefault();
-        core.restoreSelection();
+        if (!core.commandRange()) return;
         core.execCommand(event.key === "Delete" ? "forwardDelete" : "delete");
       }
       return;

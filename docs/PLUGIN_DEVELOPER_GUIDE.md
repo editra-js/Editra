@@ -118,18 +118,42 @@ Built-in plugins live in `plugins/<id>.js`, optionally accompanied by
 })(window);
 ```
 
-Lifecycle hooks:
+### Built-in lifecycle
 
-- `install(core)` registers commands and listeners once per editor.
-- `hydrate(core, surface)` reconnects behavior after persisted HTML is loaded.
-- `core.registerCleanup(callback)` is mandatory for listeners, observers,
-  object URLs, overlays, and other retained resources.
-- `destroy()` invokes registered cleanup callbacks.
+The registry owns the plugin name, script, stylesheet and loading policy.
+Use the existing registry key as the action's optional `plugin.name`. An
+action function alone remains valid. Optional metadata uses the current
+`label`, `command`, `icon`, `aliases`, `hidden` and `toolbarItems` fields.
+Declare lazy controls in the registry so the toolbar can render before the
+script arrives. Menu items use existing command names and menu requirements.
+Do not append duplicate controls during hydration.
 
-Useful reviewed APIs include `registerCommand`, `sanitizeHTML`,
-`secureRequest`, `executeCommand`, `recordHistory`, `emitChange`, `announce`,
-and `registerCleanup`. Built-ins have internal access and therefore require
-maintainer review and release signing.
+- Use synchronous `install(core)` for per-editor setup. The core installs an
+  action once per editor, including when another editor loaded its script.
+  Concurrent lazy requests share the load. Keep instance state in a closure or
+  a `WeakMap` keyed by the editor. Guard direct calls from the action as in
+  the example above.
+- A distinct `hydrate(core, surface)` reconnects document-specific behavior
+  initially and after HTML replacement. It must tolerate repeated calls.
+  Older plugins assigning `hydrate = install` receive one setup call. Both
+  hooks are optional.
+- Register commands with `core.registerCommand` and retain each removal
+  function. Execute commands via `core.executeCommand`. For delayed edits,
+  save `core.snapshotRange()` and stop if `core.commandRange(saved)` fails.
+  Use `core.execCommand` for native edits or `core.commitEdit` after a DOM
+  edit. They already manage history, state and change notifications.
+- Register synchronous cleanup immediately when acquiring a resource. Remove
+  listeners, disconnect observers, cancel timers, remove UI and unregister
+  commands in `core.registerCleanup` callbacks. The returned function only
+  unregisters the callback when the resource has already been released.
+- Configure exclusions with `disabledPlugins` at initialization. The existing
+  Word page-size requirement still applies. Failed lazy installation releases
+  newly registered resources and restores prior commands. Failed startup
+  tears down the editor. Destruction attempts remaining registered callbacks
+  even if one throws and reports failures in an `AggregateError`.
+
+Built-ins have internal access and require maintainer review and release
+signing. This contract does not grant sandboxed plugins access to the core.
 
 ## Sandboxed community plugin API
 

@@ -493,6 +493,10 @@
 
     /** DOMPurify hook that applies safe post-attribute normalization. */
     afterAttributeHook(node) {
+      // Restore only known atomic objects, never arbitrary editing permissions.
+      if (node.matches?.('div.editra-page-break,hr.editra-horizontal-line,span.editra-merge-field[data-field],header[data-editra-document-part="header"],footer[data-editra-document-part="footer"],.editra-media-frame')) {
+        node.setAttribute("contenteditable", "false");
+      }
       if (
         node.nodeName.toLowerCase() === "a" &&
         node.getAttribute("target") === "_blank"
@@ -579,7 +583,7 @@
      * @param {object} [options] Output and reporting options.
      * @returns {string|TrustedHTML} Sanitized markup in the requested form.
      */
-    sanitize(value, { trusted = false, kind = "document" } = {}) {
+    sanitize(value, { trusted = false, kind = "document" } = {}, normalizeFragment) {
       const source = String(value ?? "");
       this.assertSize(source, kind);
       if (!this.config.enabled || !this.config.sanitize) return source;
@@ -605,6 +609,7 @@
       // Sanitizing until the serialized DOM stops changing protects against
       // browser mutation behavior that a single string-based pass can miss.
       let fragment = this.deferInlineStyles(sanitizeFragment(source));
+      normalizeFragment?.(fragment);
       let serialized = serializeFragment(fragment);
       let stable = false;
       for (let pass = 1; pass < MAX_SANITIZER_PASSES; pass += 1) {

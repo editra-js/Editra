@@ -21,22 +21,11 @@
     return new Promise((resolve) => requestAnimationFrame(resolve));
   }
 
-  function commit(core) {
-    core.captureSelection();
-    core.recordHistory();
-    core.scheduleUpdate("structure-change", () => core.emitChange());
-    return true;
-  }
-
-  function insertAtSelection(core, node) {
-    core.restoreSelection();
-    core.editor.focus({ preventScroll: true });
-    const selection = global.getSelection();
-    const range =
-      selection?.rangeCount && core.isRangeInside(selection.getRangeAt(0))
-        ? selection.getRangeAt(0)
-        : null;
-    if (range && !range.collapsed) range.deleteContents();
+  function insertAtSelection(core, node, trailingParagraph = false) {
+    if (!core.focusForCommand()) return false;
+    const range = core.activeRange(true);
+    if (!range) return false;
+    if (!range.collapsed) range.deleteContents();
     let block =
       range?.startContainer.nodeType === Node.ELEMENT_NODE
         ? range.startContainer
@@ -49,33 +38,18 @@
     } else {
       core.editor.append(node);
     }
-    const caret = document.createRange();
-    caret.setStartAfter(node);
-    caret.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(caret);
-    core.selection = caret.cloneRange();
-    commit(core);
-    return node;
+    if (trailingParagraph) {
+      const paragraph = document.createElement("p");
+      paragraph.append(document.createElement("br"));
+      node.after(paragraph);
+      core.placeCaret(paragraph);
+      return core.commitEdit(node);
+    }
+    return core.commitEdit(node, { caretAfter: node });
   }
 
   function insertInlineNode(core, node) {
-    core.restoreSelection();
-    core.editor.focus({ preventScroll: true });
-    const selection = global.getSelection();
-    const range =
-      selection?.rangeCount && core.isRangeInside(selection.getRangeAt(0))
-        ? selection.getRangeAt(0)
-        : null;
-    if (!range) return false;
-    range.deleteContents();
-    range.insertNode(node);
-    range.setStartAfter(node);
-    range.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    core.selection = range.cloneRange();
-    return commit(core);
+    return Boolean(core.insertNode(node));
   }
 
   function insertEmojiValue(core, emoji) {
@@ -353,21 +327,7 @@
     core.ensureObjectMoveHandle(pageBreak, "page break");
     pageBreak.setAttribute("role", "separator");
     pageBreak.setAttribute("aria-label", "Page break");
-    const result = insertAtSelection(core, pageBreak);
-    if (result) {
-      const paragraph = document.createElement("p");
-      paragraph.append(document.createElement("br"));
-      pageBreak.after(paragraph);
-      const caret = document.createRange();
-      caret.selectNodeContents(paragraph);
-      caret.collapse(true);
-      const selection = global.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(caret);
-      core.selection = caret.cloneRange();
-      commit(core);
-    }
-    return result;
+    return insertAtSelection(core, pageBreak, true);
   }
 
   function insertHorizontalLine(core) {
@@ -490,7 +450,7 @@
       const textColor = codeBlockTextColor(value);
       if (textColor) block.style.color = textColor;
     }
-    return commit(core);
+    return core.commitEdit();
   }
 
   function insertCodeBlock(core, rawOptions = {}) {
@@ -504,7 +464,7 @@
     const existing = codeBlockAtSelection(core);
     if (existing && options.code === undefined) {
       applyCodeBlockPresentation(existing, options);
-      return commit(core);
+      return core.commitEdit();
     }
     const codeText = String(
       options.code ?? (range && !range.collapsed ? range.toString() : ""),
@@ -516,7 +476,6 @@
     code.textContent = codeText || "Enter code here";
     pre.append(code);
     applyCodeBlockPresentation(pre, options);
-    if (range && !range.collapsed) range.deleteContents();
     return insertAtSelection(core, pre);
   }
 
@@ -602,13 +561,11 @@
     const current = core.editor.querySelector("[data-editra-toc]");
     if (current && options.replaceExisting !== false) {
       current.replaceWith(nav);
-      commit(core);
-      return nav;
+      return core.commitEdit(nav);
     }
     if (options.position === "start") {
       core.editor.prepend(nav);
-      commit(core);
-      return nav;
+      return core.commitEdit(nav);
     }
     return insertAtSelection(core, nav);
   }

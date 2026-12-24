@@ -315,7 +315,7 @@
   async function createAndInsertTable(core, rows, columns) {
     const table = await createTable(rows, columns);
     const wrapper = decorateTable(core, table);
-    core.insertNode(wrapper);
+    if (!core.insertNode(wrapper)) return false;
     positionHandles(core, wrapper);
     return table;
   }
@@ -323,9 +323,7 @@
   /** Normalizes table columns and records one content/layout update. */
   function commit(core, table) {
     if (table?.isConnected) decorateTable(core, table);
-    core.recordHistory();
-    core.scheduleUpdate("table-change", () => core.emitChange());
-    return true;
+    return core.commitEdit();
   }
 
   /** Selects a table and exposes its resize and property controls. */
@@ -343,10 +341,7 @@
     wrapper?.classList.add("is-table-selected");
     const range = document.createRange();
     range.selectNode(table);
-    const selection = global.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    core.selection = range.cloneRange();
+    if (!core.restoreSelection(range)) return false;
     core.state.tableSelected = true;
     core.emitState();
     if (table.rows[0]?.cells[0]) openContextMenu(core, state, table.rows[0].cells[0]);
@@ -369,14 +364,8 @@
     state.selectedTable = null;
     state.activeCell = null;
     core.state.tableSelected = false;
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    range.collapse(true);
-    const selection = global.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    core.selection = range.cloneRange();
     core.focus();
+    core.placeCaret(paragraph);
     return commit(core, null);
   }
 
@@ -539,11 +528,7 @@
   }
 
   function activeTable(core) {
-    core.restoreSelection();
-    const node = global.getSelection()?.anchorNode;
-    const element =
-      node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
-    return element?.closest("table") ?? null;
+    return core.containingBlock(core.commandRange(), "table");
   }
 
   /** Applies a validated border color to the active table. */
@@ -1108,7 +1093,12 @@
     };
     Object.entries(commands).forEach(([name, handler]) => {
       state.unregisterCommands.push(
-        core.registerCommand(name, handler, {
+        core.registerCommand(name, (options, ...args) => {
+          const table = getTable(options);
+          const cell = getCell(options ?? {});
+          if ((table && !core.editor.contains(table)) || (cell && !core.editor.contains(cell))) return false;
+          return handler(options, ...args);
+        }, {
           plugin: "table",
           source: "plugin",
         }),
@@ -1349,11 +1339,8 @@
         state.activeCell = row?.cells[Math.min(columnIndex, row.cells.length - 1)] ?? null;
       }
       if (table?.isConnected && state.activeCell) {
-        const range = document.createRange();
-        range.selectNodeContents(state.activeCell);
-        range.collapse(true);
-        core.selection = range;
-        core.focus(); core.restoreSelection();
+        core.focus();
+        core.placeCaret(state.activeCell);
         positionTableToolbar(core, state);
       } else {
         state.contextMenu?.remove(); state.contextMenu = null;
@@ -1406,13 +1393,12 @@
       if (state.contextMenu?.contains(document.activeElement)) return;
       if (core.toolbar.popup || core.menubar?.openMenu || core.menubar?.chooser) return;
       if (state.selectedTable?.isConnected) { positionTableToolbar(core, state); return; }
-      const anchor = global.getSelection()?.anchorNode;
-      const element = anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement;
-      const cell = element?.closest?.("td, th");
+      const range = core.activeRange(true);
+      const cell = core.containingBlock(range, "td,th");
       if (cell && core.editor.contains(cell) && core.editor.contentEditable !== "false") {
         if (state.activeCell !== cell) openContextMenu(core, state, cell);
         else positionTableToolbar(core, state);
-      } else if (element && core.editor.contains(element)) {
+      } else if (range) {
         state.contextMenu?.remove(); state.contextMenu = null; state.activeCell = null;
       }
     }
@@ -1429,12 +1415,7 @@
         !event.metaKey &&
         !event.altKey
       ) {
-        const selection = global.getSelection();
-        const anchor = selection?.anchorNode;
-        const element = anchor?.nodeType === Node.ELEMENT_NODE
-          ? anchor
-          : anchor?.parentElement;
-        const cell = element?.closest?.("td, th");
+        const cell = core.containingBlock(core.activeRange(true), "td,th");
         const table = cell?.closest("table");
         if (cell && table && core.editor.contains(table)) {
           let cells = [...table.querySelectorAll("th, td")];
@@ -1449,13 +1430,8 @@
             event.preventDefault();
             event.stopPropagation();
             state.activeCell = target;
-            const range = document.createRange();
-            range.selectNodeContents(target);
-            range.collapse(true);
-            selection.removeAllRanges();
-            selection.addRange(range);
-            core.selection = range.cloneRange();
             core.editor.focus({ preventScroll: true });
+            core.placeCaret(target);
             core.emitState();
             return;
           }

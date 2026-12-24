@@ -31,24 +31,6 @@
     Array.from({ length: 29 }, (_, index) => index + 8),
   );
 
-  function selectionRange(core) {
-    core.restoreSelection();
-    const selection = global.getSelection();
-    if (!selection?.rangeCount) return null;
-    const range = selection.getRangeAt(0);
-    return core.isRangeInside(range) ? range : null;
-  }
-
-  function commit(core) {
-    core.captureSelection();
-    core.recordHistory();
-    core.scheduleUpdate("font-change", () => {
-      core.emitChange();
-      core.emitState();
-    });
-    return true;
-  }
-
   function selectedBlocks(core, range) {
     if (range.collapsed) return [];
     return [...core.editor.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,blockquote,pre")]
@@ -105,14 +87,14 @@
   }
 
   function applyInline(core, property, value) {
-    const range = selectionRange(core);
+    const range = core.commandRange();
     if (!range) return false;
     if (range.collapsed) {
       const anchor =
         range.startContainer.nodeType === Node.ELEMENT_NODE
           ? range.startContainer
           : range.startContainer.parentElement;
-      const block = anchor?.closest(
+      const block = core.containingBlock(range,
         "p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,th",
       );
       if (block && block !== core.editor && core.editor.contains(block)) {
@@ -129,7 +111,7 @@
           target.dataset.editraChange = "format";
           target.dataset.changeDetail = `${property}:${value}`;
         }
-        return commit(core);
+        return core.commitEdit();
       }
     }
     // Repeating an already-applied command is a no-op instead of creating
@@ -148,7 +130,7 @@
             blocks[index].style[property] = value;
           }
           if (index < blocks.length) requestAnimationFrame(applyChunk);
-          else resolve(commit(core));
+          else resolve(core.commitEdit());
         };
         requestAnimationFrame(applyChunk);
       });
@@ -173,13 +155,10 @@
       clearNestedProperty(contents, property);
       span.append(contents);
       range.insertNode(span);
-      range.selectNodeContents(span);
+      return core.commitEdit(true, { selectContents: span });
     }
-    const selection = global.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    core.selection = range.cloneRange();
-    return commit(core);
+    core.restoreSelection(range);
+    return core.commitEdit();
   }
 
   // Applies one supported font family to the saved selection or current block.

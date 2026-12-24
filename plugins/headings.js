@@ -5,14 +5,6 @@
   const BLOCK_SELECTOR = "p,div,h1,h2,h3,h4,h5,h6,blockquote,pre";
   const VALID_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
 
-  function rangeInside(core) {
-    core.restoreSelection();
-    const selection = global.getSelection();
-    if (!selection?.rangeCount) return null;
-    const range = selection.getRangeAt(0);
-    return core.isRangeInside(range) ? range : null;
-  }
-
   function selectedBlocks(core, range) {
     const blocks = [...core.editor.querySelectorAll(BLOCK_SELECTOR)];
     const selected = blocks.filter((block) => {
@@ -89,15 +81,12 @@
   async function setHeading(core, value) {
     const tag = String(value || "p").toLowerCase();
     if (!VALID_TAGS.has(tag)) return false;
-    const range = rangeInside(core);
+    const range = core.commandRange();
     if (!range) return false;
     let blocks = selectedBlocks(core, range);
     if (!blocks.length) {
       core.editor.focus({ preventScroll: true });
-      const result = core.execCommand("formatBlock", tag);
-      core.recordHistory();
-      core.scheduleUpdate("heading-change", () => core.emitChange());
-      return result;
+      return core.execCommand("formatBlock", tag);
     }
 
     const replacements = [];
@@ -119,22 +108,14 @@
       }
     }
 
-    const selection = global.getSelection();
     const selected = document.createRange();
     selected.setStart(replacements[0], 0);
     selected.setEnd(
       replacements.at(-1),
       replacements.at(-1).childNodes.length,
     );
-    selection.removeAllRanges();
-    selection.addRange(selected);
-    core.selection = selected.cloneRange();
-    core.recordHistory();
-    core.scheduleUpdate("heading-change", () => {
-      core.emitChange();
-      core.emitState();
-    });
-    return true;
+    core.restoreSelection(selected);
+    return core.commitEdit();
   }
 
   async function headingsStressTest(core, options = {}) {

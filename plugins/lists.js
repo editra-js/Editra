@@ -30,13 +30,6 @@
     return new Promise((resolve) => requestAnimationFrame(resolve));
   }
 
-  function commit(core) {
-    core.captureSelection();
-    core.recordHistory();
-    core.scheduleUpdate("lists-change", () => core.emitChange());
-    return true;
-  }
-
   function createListFromBlocks(tagName, blocks) {
     if (!blocks.length) return null;
     const list = document.createElement(tagName.toLowerCase());
@@ -178,8 +171,7 @@
   }
 
   function runListCommand(core, command, options = {}) {
-    core.restoreSelection();
-    core.editor.focus({ preventScroll: true });
+    if (!core.focusForCommand()) return false;
     const tagName =
       command === "insertOrderedList"
         ? "OL"
@@ -195,11 +187,10 @@
       selection?.anchorNode?.nodeType === Node.ELEMENT_NODE
         ? selection.anchorNode
         : selection?.anchorNode?.parentElement;
-    const currentList = tagName ? anchor?.closest("ul,ol") : null;
-    if (!tagName || !range) {
-      commit(core);
-      return false;
-    }
+    if (!tagName || !core.isRangeInside(range)) return false;
+    const styles = tagName === "UL" ? BULLET_STYLES : NUMBER_STYLES;
+    if (requestedStyle && !Object.hasOwn(styles, requestedStyle.toLowerCase())) return false;
+    const currentList = anchor?.closest("ul,ol");
 
     if (currentList && core.editor.contains(currentList)) {
       const shouldRemove = currentList.tagName === tagName.toUpperCase();
@@ -207,21 +198,18 @@
         if (!applyListStyle(currentList, requestedStyle)) return false;
         normalizeFontSizeFormatting(currentList);
         placeCaret(core, selection, currentList);
-        commit(core);
-        return true;
+        return core.commitEdit();
       }
       if (shouldRemove) {
         const paragraph = removeList(currentList);
         if (paragraph) placeCaret(core, selection, paragraph);
-        commit(core);
-        return true;
+        return core.commitEdit();
       }
       const replacement = replaceListType(currentList, tagName);
       applyListStyle(replacement, requestedStyle);
       normalizeFontSizeFormatting(replacement);
       placeCaret(core, selection, replacement);
-      commit(core);
-      return true;
+      return core.commitEdit();
     }
 
     const scope = listScope(core, anchor);
@@ -261,8 +249,7 @@
     applyListStyle(list, requestedStyle);
     normalizeFontSizeFormatting(list);
     placeCaret(core, selection, list);
-    commit(core);
-    return true;
+    return core.commitEdit();
   }
 
   // Converts selected blocks to a semantic unordered list, or toggles it off.
@@ -299,9 +286,8 @@
    * selected blocks. This is kept independent of deprecated execCommand
    * indent behavior so the toolbar works consistently in every browser.
    */
-  function changeIndent(core, direction) {
-    core.restoreSelection();
-    core.editor.focus({ preventScroll: true });
+  function changeIndent(core, direction, commit = true) {
+    if (!core.focusForCommand()) return false;
     const selection = global.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     if (!range || !core.isRangeInside(range)) return false;
@@ -337,7 +323,7 @@
         }
       }
       placeCaret(core, selection, listItem);
-      return commit(core);
+      return !commit || core.commitEdit();
     }
 
     // Contenteditable can leave the first typed line as raw text, especially
@@ -373,7 +359,7 @@
     });
     if (!changed) return false;
     placeCaret(core, selection, blocks.at(-1));
-    return commit(core);
+    return !commit || core.commitEdit();
   }
 
   function increaseIndent(core) {
@@ -385,29 +371,25 @@
   }
 
   function multilevelList(core, options = {}) {
-    core.restoreSelection();
+    if (!core.commandRange()) return false;
     const selection = global.getSelection();
     const node =
       selection?.anchorNode?.nodeType === Node.ELEMENT_NODE
         ? selection.anchorNode
         : selection?.anchorNode?.parentElement;
     const listItem = node?.closest("li");
-    if (!listItem) {
-      bulletList(core);
-      return true;
-    }
+    if (!listItem) return bulletList(core);
     const levels = Math.min(8, Math.max(1, Number(options.levels) || 1));
     for (let index = 0; index < levels; index += 1) {
-      if (!increaseIndent(core)) break;
+      if (!changeIndent(core, 1, false)) break;
     }
     listItem.closest("ul,ol")?.classList.add("editra-multilevel-list");
-    return commit(core);
+    return core.commitEdit();
   }
 
   async function todoList(core, options = {}) {
-    core.restoreSelection();
+    if (!core.commandRange()) return false;
     const selection = global.getSelection();
-    if (!selection?.rangeCount) return false;
     const range = selection.getRangeAt(0);
     if (!core.isRangeInside(range)) return false;
     const selectedText =
@@ -454,7 +436,7 @@
       const target = list.lastElementChild?.querySelector(LIST_BLOCK_SELECTOR) ||
         list.lastElementChild;
       if (target) placeCaret(core, selection, target);
-      return commit(core);
+      return core.commitEdit();
     }
 
     const list = document.createElement("ul");
@@ -485,7 +467,7 @@
     selection.removeAllRanges();
     selection.addRange(caret);
     core.selection = caret.cloneRange();
-    return commit(core);
+    return core.commitEdit();
   }
 
   async function listsStressTest(core, options = {}) {
@@ -545,7 +527,7 @@
         checkbox.checked,
       );
       checkbox.toggleAttribute("checked", checkbox.checked);
-      commit(core);
+      core.commitEdit();
     }
 
     function handleKeydown(event) {

@@ -310,15 +310,10 @@
   });
 
   const DEFAULT_PLUGINS = Object.freeze(Object.keys(PLUGIN_DEFINITIONS));
-  const HEAVY_COMMAND_FILES = Object.freeze({
-    "export-pdf": "plugins/export.js",
-    "export-word": "plugins/export.js",
-    exportPDF: "plugins/export.js",
-    exportWord: "plugins/export.js",
-    exportHTML: "plugins/export.js",
-    "import-word": "plugins/export.js",
-  });
   const PLUGIN_COMMANDS = Object.freeze({
+    "export-pdf": "export",
+    "export-word": "export",
+    "import-word": "export",
     insertTable: "table",
     mergeCells: "table",
     splitCell: "table",
@@ -454,6 +449,43 @@
     "shortcuts",
     "ecosystem",
   ]);
+
+  // Only the registry chooses identity and assets. Scripts may supply UI metadata.
+  function builtinDefinition(name, action) {
+    const base = PLUGIN_DEFINITIONS[name];
+    const metadata = action?.plugin ?? {};
+    const validName = value => typeof value === "string" && value.trim().length > 0;
+    const invalid = field => {
+      throw new TypeError(`Invalid Editra plugin "${name}": ${field}.`);
+    };
+    if (action != null && typeof action !== "function") invalid("expected an action function");
+    if (typeof metadata !== "object" || Array.isArray(metadata)) invalid("expected metadata object");
+    if (metadata.name !== undefined && metadata.name !== name) invalid("mismatched metadata name");
+    for (const hook of ["install", "hydrate"]) {
+      if (action?.[hook] != null && typeof action[hook] !== "function") invalid(hook);
+    }
+    const plugin = { ...base, ...metadata, name, action, file: base.file, css: base.css, lazy: base.lazy };
+    if (!validName(plugin.label) || (plugin.command != null && !validName(plugin.command))) invalid("label or command");
+    const copyAliases = aliases => {
+      if (!Array.isArray(aliases) || !aliases.every(validName)) invalid("aliases");
+      return [...aliases];
+    };
+    if (plugin.toolbarItems != null) {
+      if (!Array.isArray(plugin.toolbarItems)) invalid("toolbarItems");
+      plugin.toolbarItems = plugin.toolbarItems.map(item => {
+        if (!validName(item?.name) || (item.command != null && !validName(item.command))) invalid("toolbar item");
+        const copy = { ...item };
+        if (item.aliases != null) copy.aliases = copyAliases(item.aliases);
+        if (item.options != null) {
+          if (!Array.isArray(item.options) || !item.options.every(Array.isArray)) invalid("toolbar options");
+          copy.options = item.options.map(option => [...option]);
+        }
+        return copy;
+      });
+    }
+    if (plugin.aliases != null) plugin.aliases = copyAliases(plugin.aliases);
+    return plugin;
+  }
 
   function runtimeAsset(relativePath, securityConfig, kind) {
     const url = new URL(relativePath, projectBase);
@@ -697,15 +729,11 @@ class EditraCore {
       throw new Error(`Plugin registration failed: ${missing.join(", ")}`);
     }
 
-    const plugins = pluginNames.map((name) => {
-      const action = global.EditraPlugins?.[name] ?? null;
-      return {
-        ...PLUGIN_DEFINITIONS[name],
-        ...(action?.plugin ?? {}),
-        name,
-        action,
-      };
-    });
+    const plugins = pluginNames.map(name =>
+      // A regulated editor must verify cached lazy assets through loadScript.
+      builtinDefinition(name, PLUGIN_DEFINITIONS[name].lazy && securityConfig.requirePluginIntegrity
+        ? null : global.EditraPlugins?.[name] ?? null),
+    ).filter(plugin => !plugin.disabled);
 
     const surface = EditraCore.createEditorSurface(host);
     let instance;
@@ -715,16 +743,24 @@ class EditraCore {
         theme: EditraCore.normalizeTheme(effectiveConfig.theme),
         plugins,
       }, surface);
+      host.editraInstance = instance;
+      surface.editor.editraInstance = instance;
+      await Promise.all(instance.pluginLoads.values());
+      await EditraCore.#configurePlugins(instance, config);
+      return instance;
     } catch (error) {
+      if (instance) error = instance.#startupFailure(error);
       if (host instanceof HTMLTextAreaElement) {
         surface.editor.remove();
+        host.value = surface.initialHTML;
         host.hidden = surface.textareaState.hidden;
         host.style.display = surface.textareaState.display;
       }
       throw error;
     }
-    host.editraInstance = instance;
-    surface.editor.editraInstance = instance;
+  }
+
+  static async #configurePlugins(instance, config) {
     const wordTheme = instance.options.theme === "Word";
     if (wordTheme) {
       await instance.ensurePlugin("pagesize");
@@ -783,7 +819,6 @@ class EditraCore {
         await instance.installCommunityPlugin(manifest);
       }
     }
-    return instance;
   }
 
   /** Measures initialization, rendering, input, history, and cleanup on a large document. */
@@ -926,7 +961,7 @@ class EditraCore {
       (name) => !disabled.has(name) || (wordTheme && name === "pagesize"),
     );
     const unknown = uniqueNames.filter(
-      (name) => !(name in PLUGIN_DEFINITIONS),
+      (name) => typeof name !== "string" || !Object.hasOwn(PLUGIN_DEFINITIONS, name),
     );
 
     if (unknown.length) {
@@ -1006,11 +1041,16 @@ class EditraCore {
     );
     this.commands = new Map();
     this.cleanups = new Set();
+    this.pluginLoads = new Map();
     this.selection = null;
+    this.rangeBoundaries = new WeakMap();
     this.history = [];
+    this.historySelections = [];
+    this.typingGroup = null;
     this.historyBytes = 0;
     this.historyIndex = -1;
     this.frameId = null;
+    this.nativeCommandActive = false;
     this.pendingTasks = new Map();
     this.pendingCode = null;
     this.state = Object.create(null);
@@ -1039,8 +1079,9 @@ class EditraCore {
       surface.initialHTML ?? this.editor.innerHTML,
       "initial content",
     );
-    this.security.restoreDeferredStyles(this.editor);
+    this.documentSchema.contract.normalizeDOM(this.editor);
 
+    this.handleBeforeInput = this.handleBeforeInput.bind(this);
     this.handleInput = this.handleInput.bind(this);
     this.handlePaste = this.handlePaste.bind(this);
     this.handleKeydown = this.handleKeydown.bind(this);
@@ -1057,11 +1098,6 @@ class EditraCore {
 
     this.configureSurface();
     this.registerBuiltInCommands();
-    this.plugins.forEach((plugin) => {
-      if (typeof plugin.action === "function") {
-        this.registerPluginCommand(plugin);
-      }
-    });
     this.toolbar = new global.EditraToolbar(
       this,
       [...this.plugins.values()],
@@ -1092,11 +1128,27 @@ class EditraCore {
         reason: "configuration",
       });
     }
-    this.bindEvents();
-    this.rehydrate();
-    this.recordHistory(true);
-    this.emitState();
-    this.emitChange();
+    try {
+      this.bindEvents();
+      this.plugins.forEach(plugin => {
+        if (plugin.action) this.#installPlugin(plugin);
+      });
+      this.rehydrate();
+      this.recordHistory(true);
+      this.emitState();
+      this.emitChange();
+    } catch (error) {
+      throw this.#startupFailure(error);
+    }
+  }
+
+  #startupFailure(error) {
+    try {
+      this.destroy();
+      return error;
+    } catch (cleanup) {
+      return new AggregateError([error, cleanup], "Editra initialization and cleanup failed", { cause: error });
+    }
   }
 
   /** Applies contenteditable, accessibility, language, and theme attributes. */
@@ -1382,8 +1434,9 @@ class EditraCore {
    * @returns {void}
    */
   bindEvents() {
+    this.editor.addEventListener("beforeinput", this.handleBeforeInput);
     this.editor.addEventListener("input", this.handleInput);
-    this.editor.addEventListener("paste", this.handlePaste);
+    this.editor.addEventListener("paste", this.handlePaste, this.plugins.has("paste"));
     this.editor.addEventListener("keydown", this.handleKeydown, true);
     this.editor.addEventListener("click", this.handleEditorClick);
     this.editor.addEventListener("pointerdown", this.handleResizePointerDown);
@@ -1408,22 +1461,16 @@ class EditraCore {
     const register = (name, handler) =>
       this.registerCommand(name, handler, { source: "core" });
     const exec = (command, value = null) => {
-      this.restoreSelection();
-      this.editor.focus({ preventScroll: true });
-      const result = this.execCommand(command, value);
-      this.recordHistory();
-      this.scheduleUpdate("change", () => this.emitChange());
-      return result;
+      if (!this.focusForCommand()) return false;
+      return this.execCommand(command, value);
     };
     const changeCase = (value = "uppercase") => {
       const mode = String(value || "uppercase").toLowerCase();
       if (!["lowercase", "uppercase", "title", "sentence"].includes(mode)) {
         return false;
       }
-      this.restoreSelection();
-      const selection = global.getSelection();
-      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-      if (!range || range.collapsed || !this.isRangeInside(range)) return false;
+      const range = this.commandRange();
+      if (!range || range.collapsed || !range.toString()) return false;
       const fragment = range.extractContents();
       const textNodes = [];
       const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
@@ -1458,15 +1505,8 @@ class EditraCore {
       range.insertNode(fragment);
       range.setStartBefore(inserted[0]);
       range.setEndAfter(inserted.at(-1));
-      selection.removeAllRanges();
-      selection.addRange(range);
-      this.selection = range.cloneRange();
-      this.recordHistory();
-      this.scheduleUpdate("case-change", () => {
-        this.emitChange();
-        this.emitState();
-      });
-      return true;
+      this.restoreSelection(range);
+      return this.commitEdit();
     };
 
     register("undo", () => this.undo());
@@ -1508,10 +1548,7 @@ class EditraCore {
     register("select-all", () => {
       const range = document.createRange();
       range.selectNodeContents(this.editor);
-      const selection = global.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      this.selection = range.cloneRange();
+      this.restoreSelection(range);
       return true;
     });
     register("find-replace", () => {
@@ -1902,7 +1939,7 @@ class EditraCore {
 
   /** Exposes the active HTML sanitizer to trusted host integrations. */
   sanitizeHTML(html, options = {}) {
-    return this.security.sanitize(html, options);
+    return this.documentSchema.contract.normalizeHTML(html, options);
   }
 
   /** Performs a fetch after origin, method, headers, and CSRF checks. */
@@ -1959,33 +1996,65 @@ class EditraCore {
    * @param {string} name Registered plugin name.
    * @returns {Promise<object|false>} Resolved plugin definition or `false`.
    */
-  async ensurePlugin(name) {
+  ensurePlugin(name) {
     const plugin = this.plugins.get(name);
-    if (!plugin) return false;
-    if (typeof plugin.action === "function") return plugin;
-
-    await loadScript(plugin.file, this.security.config);
-    const action = global.EditraPlugins?.[name];
-    if (typeof action !== "function") {
-      throw new Error(`Plugin registration failed: ${name}`);
+    if (this.destroyed || !plugin || plugin.disabled) return Promise.resolve(false);
+    if (plugin.action) return Promise.resolve(plugin);
+    if (!this.pluginLoads.has(name)) {
+      const loading = loadScript(plugin.file, this.security.config).then(() => {
+        if (this.destroyed || plugin.disabled) return false;
+        const action = global.EditraPlugins?.[name];
+        if (!action) throw new Error(`Plugin registration failed: ${name}`);
+        const loaded = builtinDefinition(name, action);
+        if (loaded.disabled) return false;
+        // Toolbar and options retain references to this per-editor definition.
+        const original = { ...plugin };
+        Object.assign(plugin, loaded, { lazy: false });
+        try {
+          this.#installPlugin(plugin, true);
+          return plugin;
+        } catch (error) {
+          for (const key of Object.keys(plugin)) {
+            if (!Object.hasOwn(original, key)) delete plugin[key];
+          }
+          Object.assign(plugin, original);
+          throw error;
+        }
+      }).finally(() => this.pluginLoads.delete(name));
+      this.pluginLoads.set(name, loading);
     }
-
-    Object.assign(plugin, action.plugin ?? {}, { action, lazy: false });
-    this.registerPluginCommand(plugin);
-    if (typeof action.install === "function") action.install(this);
-    if (typeof action.hydrate === "function") action.hydrate(this, this.editor);
-    return plugin;
+    return this.pluginLoads.get(name);
   }
 
-  /** Loads the optional export runtime needed by a heavyweight command. */
-  async ensureHeavyCommand(name) {
-    const file = HEAVY_COMMAND_FILES[name];
-    if (!file) return false;
-    await loadScript(file, this.security.config);
-    if (typeof global.EditraExportPlugin === "function") {
-      global.EditraExportPlugin(this);
+  // Installation hooks are synchronous. A failed lazy install must leave the
+  // previous command owners and unrelated editors' resources untouched.
+  #installPlugin(plugin, hydrate = false) {
+    const commands = new Map(this.commands);
+    const retained = new Set(this.cleanups);
+    const pending = new Map(this.pendingTasks);
+    try {
+      this.registerPluginCommand(plugin);
+      plugin.action.install?.(this);
+      if (hydrate) this.#hydratePlugin(plugin);
+    } catch (cause) {
+      const failures = this.#releaseCleanups(retained);
+      this.pendingTasks = pending;
+      this.commands.clear();
+      commands.forEach((command, name) => this.commands.set(name, command));
+      const message = `Failed to install Editra plugin "${plugin.name}": ${cause?.message ?? cause}`;
+      if (failures.length) throw new AggregateError([cause, ...failures], message, { cause });
+      throw new Error(message, { cause });
     }
-    return this.commands.has(name);
+  }
+
+  #hydratePlugin({ action }) {
+    // Older plugins alias hydrate to install. Only distinct hooks reconnect DOM.
+    if (action?.hydrate && action.hydrate !== action.install) action.hydrate(this, this.editor);
+  }
+
+  async ensureHeavyCommand(name) {
+    if (PLUGIN_COMMANDS[name] !== "export") return false;
+    return Boolean(await this.ensurePlugin("export")) && this.commands.has(name);
   }
 
   /**
@@ -1999,64 +2068,41 @@ class EditraCore {
    * @returns {unknown|Promise<unknown>|false} Command result or `false` when blocked.
    */
   executeCommand(name, ...args) {
-    if (this.destroyed || typeof name !== "string") return false;
+    if (this.destroyed || typeof name !== "string" || !name.trim()) return false;
     if (!this.security.permitCommand(name)) return false;
+    this.#historyBoundary();
+    return this.#resolveCommand(name, args);
+  }
 
+  /** Lazy loading resumes the same authorized invocation, without a second rate charge. */
+  #resolveCommand(name, args) {
+    if (this.destroyed) return false;
     const command = this.commands.get(name);
     if (command) {
+      const complete = (value) => {
+        if (this.destroyed) return false;
+        this.notifyCommand(name, args, value, command);
+        return value;
+      };
       const result = command.handler(...args);
-      if (result && typeof result.then === "function") {
-        return result.then((value) => {
-          this.notifyCommand(name, args, value, command);
-          return value;
-        });
-      }
-      this.notifyCommand(name, args, result, command);
-      return result;
+      return typeof result?.then === "function" ? result.then(complete) : complete(result);
     }
 
     const plugin = this.plugins.get(name);
-    if (plugin && !plugin.action) {
-      const savedRange = this.selection?.cloneRange() ?? null;
-      return this.ensurePlugin(name).then(() => {
-        if (savedRange && this.isRangeInside(savedRange)) {
-          this.selection = savedRange;
-          this.restoreSelection();
-        }
-        return this.executeCommand(name, ...args);
-      });
-    }
-
     const pluginName = PLUGIN_COMMANDS[name];
     const commandPlugin = pluginName ? this.plugins.get(pluginName) : null;
-    if (commandPlugin && !commandPlugin.action) {
-      // Script loading yields to the browser, so retain the exact document
-      // range before toolbar focus or selectionchange events can replace it.
-      const savedRange = this.selection?.cloneRange() ?? null;
-      return this.ensurePlugin(pluginName).then(() => {
-        if (savedRange && this.isRangeInside(savedRange)) {
-          this.selection = savedRange;
-          this.restoreSelection();
-        }
-        return this.executeCommand(name, ...args);
+    const lazy = plugin && !plugin.action ? name :
+      commandPlugin && !commandPlugin.action ? pluginName : null;
+    if (lazy) {
+      // Keep the invocation range independent of subsequent selection changes.
+      const saved = this.snapshotRange();
+      if (!saved && this.selection) return false;
+      return this.ensurePlugin(lazy).then((loaded) => {
+        if (!loaded || this.destroyed || (saved && !this.restoreSelection(saved))) return false;
+        return this.#resolveCommand(name, args);
       });
     }
-    // A cached plugin script can exist before a second editor is constructed.
-    // Re-run its idempotent installer when a secondary toolbar command is not
-    // registered yet; otherwise the command would fall through as a no-op.
-    if (commandPlugin && !this.commands.has(name)) {
-      const install = commandPlugin.action?.install;
-      if (typeof install === "function") install(this);
-      const installedCommand = this.commands.get(name);
-      if (installedCommand) return this.executeCommand(name, ...args);
-    }
-
-    if (HEAVY_COMMAND_FILES[name]) {
-      return this.ensureHeavyCommand(name).then((loaded) =>
-        loaded ? this.executeCommand(name, ...args) : false,
-      );
-    }
-
+    if (Object.hasOwn(PLUGIN_DEFINITIONS, name) || (pluginName && !commandPlugin) || name === "pasteHTML") return false;
     return this.dispatchCommand(name, { args });
   }
 
@@ -2099,19 +2145,14 @@ class EditraCore {
     if (typeof callback === "function") callback(payload);
   }
 
-  /** Runs an installed plugin action and schedules state/history updates. */
+  /** Editing actions commit at the mutation site, including after asynchronous work. */
   runPluginCommand(plugin, ...args) {
     if (!plugin || plugin.disabled || typeof plugin.action !== "function") {
       return false;
     }
 
-    this.restoreSelection();
-    this.editor.focus({ preventScroll: true });
-    const result = plugin.action(this, ...args);
-    this.captureSelection();
-    this.recordHistory();
-    this.scheduleUpdate("change", () => this.emitChange());
-    return result ?? true;
+    if (!this.focusForCommand()) return false;
+    return plugin.action(this, ...args) ?? true;
   }
 
   /** Offers an unknown command to host DOM listeners as an extension point. */
@@ -2122,17 +2163,73 @@ class EditraCore {
       detail: { command: name, editor: this, ...detail },
     });
     this.editor.dispatchEvent(event);
-    if (typeof this.options.onCommand === "function") {
+    if (!this.commands.has(name) && typeof this.options.onCommand === "function") {
       this.options.onCommand(event.detail);
     }
     return !event.defaultPrevented;
   }
 
-  /** Wraps a native editing command with focus, history, and change handling. */
+  /** Complete a DOM edit once. Queries and cancelled actions never enter here. */
+  commitEdit(result = true, { caretAfter, selectContents } = {}) {
+    if (this.destroyed || result === false) return false;
+    if (this.history[this.historyIndex] !== this.editor.innerHTML) {
+      this.documentSchema.contract.normalizeDOM(this.editor);
+      if (!this.#validateEditSize()) return false;
+    }
+    // Block repair can move an inserted node and inline cleanup can unwrap
+    // its children. Resolve the intended boundaries after those changes.
+    if (caretAfter || selectContents) {
+      const range = document.createRange();
+      if (caretAfter) {
+        if (!this.editor.contains(caretAfter)) return false;
+        range.setStartAfter(caretAfter);
+        range.collapse(true);
+      } else {
+        range.selectNodeContents(selectContents);
+      }
+      if (!this.restoreSelection(range)) return false;
+    } else {
+      this.captureSelection();
+    }
+    if (!this.recordHistory()) return result;
+    // recordHistory already published the formatting state for this range.
+    const boundary = this.rangeBoundaries.get(this.selection);
+    if (boundary) boundary.reported = true;
+
+    this.#queueEdit();
+    return result;
+  }
+
+  #queueEdit(key = Symbol("edit")) {
+    // Preserve each change payload when multiple commands finish in one frame.
+    const html = this.serializeHTML();
+    const text = this.editor.textContent ?? "";
+    this.scheduleUpdate(key, () => this.emitChange(html, text));
+    this.scheduleUpdate("page-layout", () => this.refreshPageLayout());
+  }
+
+  /** Native commands can synchronously fire input. Only their caller commits. */
   execCommand(command, value = null) {
+    if (this.nativeCommandActive || !this.activeRange(true)) return false;
+    this.#historyBoundary();
+    if (command.toLowerCase() === "inserthtml") {
+      value = this.sanitizeHTML(value, { trusted: true, kind: "insertHTML" });
+      if (!String(value)) return false;
+    }
     const before = this.editor.innerHTML;
-    const result = document.execCommand(command, false, value);
-    if (result && this.editor.innerHTML !== before) return result;
+    let result;
+    this.nativeCommandActive = true;
+    try {
+      result = document.execCommand(command, false, value);
+    } finally {
+      this.nativeCommandActive = false;
+    }
+    if (command === "copy") return result;
+    if (this.editor.innerHTML !== before) {
+      // Some browsers report false despite applying the edit. Keep the
+      // browser's result while still tracking the actual document change.
+      return this.commitEdit() && result;
+    }
 
     const tag = {
       bold: "strong",
@@ -2140,14 +2237,8 @@ class EditraCore {
       underline: "u",
       strikeThrough: "s",
     }[command];
-    const liveSelection = global.getSelection();
-    const range =
-      liveSelection?.rangeCount &&
-      this.editor.contains(liveSelection.getRangeAt(0).commonAncestorContainer)
-        ? liveSelection.getRangeAt(0)
-        : this.selection;
+    const range = this.activeRange(true);
     if (!tag || !range || range.collapsed) return result;
-    if (!this.editor.contains(range.commonAncestorContainer)) return result;
 
     const anchor =
       range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
@@ -2161,35 +2252,21 @@ class EditraCore {
       if (first && last) {
         range.setStartBefore(first);
         range.setEndAfter(last);
-        liveSelection?.removeAllRanges();
-        liveSelection?.addRange(range);
-        this.selection = range.cloneRange();
+        this.restoreSelection(range);
       }
-      this.recordHistory();
-      this.scheduleUpdate("format-change", () => {
-        this.emitChange();
-        this.emitState();
-      });
-      return true;
+      return this.commitEdit();
     }
 
     const wrapper = document.createElement(tag);
     wrapper.append(range.extractContents());
     range.insertNode(wrapper);
     range.selectNodeContents(wrapper);
-    liveSelection?.removeAllRanges();
-    liveSelection?.addRange(range);
-    this.selection = range.cloneRange();
-    this.recordHistory();
-    this.scheduleUpdate("format-change", () => {
-      this.emitChange();
-      this.emitState();
-    });
-    return true;
+    this.restoreSelection(range);
+    return this.commitEdit();
   }
 
   /** Inserts a validated image inside Editra's resizable media frame. */
-  insertImage(url, metadata = {}) {
+  insertImage(url, metadata = {}, pasteRange = null) {
     if (!this.isSafeMediaUrl(url, true)) {
       throw new TypeError("A valid image source is required.");
     }
@@ -2222,6 +2299,7 @@ class EditraCore {
       image.addEventListener("load", settle, { once: true });
       image.addEventListener("error", settle, { once: true });
     }
+    if (pasteRange && !this.#preparePaste(pasteRange, frame)) return false;
     return this.insertNode(frame);
   }
 
@@ -2938,20 +3016,16 @@ class EditraCore {
 
   /** Selects one document object and exposes its properties to the toolbar. */
   selectObject(element) {
-    if (!(element instanceof Element) || !this.editor.contains(element)) {
-      return false;
-    }
+    if (!(element instanceof Element) || element === this.editor || !this.editor.contains(element)) return false;
+    const range = document.createRange();
+    range.selectNode(element);
+    if (!this.isRangeInside(range)) return false;
     this.clearObjectSelection();
     this.selectedObject = element;
     this.editor.focus({ preventScroll: true });
     element.classList.add("is-object-selected");
     element.setAttribute("aria-selected", "true");
-    const range = document.createRange();
-    range.selectNode(element);
-    const selection = global.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    this.selection = range.cloneRange();
+    this.restoreSelection(range);
     this.state.objectSelected = true;
     this.emitState();
     return element;
@@ -2976,65 +3050,28 @@ class EditraCore {
     target.before(paragraph);
     target.remove();
     this.clearObjectSelection();
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    range.collapse(true);
-    const selection = global.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    this.selection = range.cloneRange();
-    this.recordHistory();
-    this.scheduleUpdate("object-delete", () => {
-      this.emitChange();
-      this.refreshPageLayout();
-    });
-    return true;
+    this.placeCaret(paragraph);
+    return this.commitEdit();
   }
 
   /** Inserts a DOM node at the restored selection and records the change. */
   insertNode(node) {
     if (this.destroyed) return false;
 
-    this.restoreSelection();
-    this.editor.focus({ preventScroll: true });
-
-    const selection = window.getSelection();
-    let range;
-    if (
-      selection &&
-      selection.rangeCount &&
-      this.isRangeInside(selection.getRangeAt(0))
-    ) {
-      range = selection.getRangeAt(0);
-    } else {
-      range = document.createRange();
-      range.selectNodeContents(this.editor);
-      range.collapse(false);
-    }
-
+    if (!this.focusForCommand()) return false;
+    const range = this.activeRange(true);
+    if (!range) return false;
     range.deleteContents();
     range.insertNode(node);
-    range.setStartAfter(node);
-    range.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(range);
-
-    this.captureSelection();
-    this.recordHistory();
-    this.scheduleUpdate("change", () => this.emitChange());
-    return node;
+    return this.commitEdit(node, { caretAfter: node });
   }
 
   /** Wraps the current selection in a validated link. */
   insertLink(options = {}) {
     const url = String(options.url || "").trim();
     if (!url || !this.security.isSafeUrl(url)) return false;
-    this.restoreSelection();
-    const selection = global.getSelection();
-    if (!selection?.rangeCount || !this.isRangeInside(selection.getRangeAt(0))) {
-      return false;
-    }
-    const range = selection.getRangeAt(0);
+    const range = this.commandRange();
+    if (!range) return false;
     const selectedText = range.toString();
     const text = String(options.text || selectedText || url).trim() || url;
     const anchor = document.createElement("a");
@@ -3043,14 +3080,7 @@ class EditraCore {
     anchor.title = "Ctrl+click to open link";
     range.deleteContents();
     range.insertNode(anchor);
-    range.setStartAfter(anchor);
-    range.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    this.selection = range.cloneRange();
-    this.recordHistory();
-    this.scheduleUpdate("link-insert", () => this.emitChange());
-    return anchor;
+    return this.commitEdit(anchor, { caretAfter: anchor });
   }
 
   /** Opens the accessible link editor while preserving the original selection. */
@@ -3059,7 +3089,7 @@ class EditraCore {
       .querySelector(".editra-media-dialog")
       ?.dispatchEvent(new CustomEvent("editra:close"));
     this.captureSelection();
-    const savedRange = this.selection?.cloneRange() || null;
+    const savedRange = this.snapshotRange();
     const selectedText = savedRange?.toString() || "";
     const dialog = document.createElement("div");
     dialog.className = "editra-media-dialog editra-link-dialog";
@@ -3126,9 +3156,7 @@ class EditraCore {
         urlInput.focus({ preventScroll: true });
         return;
       }
-      if (savedRange && this.isRangeInside(savedRange)) {
-        this.selection = savedRange.cloneRange();
-      }
+      if (savedRange && !this.restoreSelection(savedRange)) return;
       const inserted = this.insertLink({ url, text: textInput.value });
       if (inserted) close();
     };
@@ -3163,11 +3191,10 @@ class EditraCore {
 
   /**
    * Registers cleanup owned by a plugin or optional editor feature.
-   * The returned function can release it early and prevents a second call from
-   * running during editor destruction.
+   * The returned function unregisters the callback after early cleanup.
    *
    * @param {Function} callback Cleanup function.
-   * @returns {Function} Idempotent function that runs and unregisters cleanup.
+   * @returns {Function} Idempotent function that unregisters cleanup.
    */
   registerCleanup(callback) {
     if (typeof callback !== "function") {
@@ -3175,6 +3202,16 @@ class EditraCore {
     }
     this.cleanups.add(callback);
     return () => this.cleanups.delete(callback);
+  }
+
+  #releaseCleanups(retained = new Set()) {
+    const failures = [];
+    for (const cleanup of [...this.cleanups]) {
+      if (retained.has(cleanup) || !this.cleanups.delete(cleanup)) continue;
+      try { cleanup(); }
+      catch (error) { failures.push(error); }
+    }
+    return failures;
   }
 
   /** Tracks a temporary object URL until its node or editor is removed. */
@@ -3248,11 +3285,7 @@ class EditraCore {
         }
       });
 
-    this.plugins.forEach((plugin) => {
-      if (typeof plugin.action?.hydrate === "function") {
-        plugin.action.hydrate(this, this.editor);
-      }
-    });
+    this.plugins.forEach(plugin => this.#hydratePlugin(plugin));
     if (
       this.editor.querySelector("table") &&
       this.plugins.has("table") &&
@@ -3276,55 +3309,223 @@ class EditraCore {
     }
   }
 
-  /** Validates, records, emits, and repaginates a user content change. */
-  handleInput() {
-    this.captureSelection();
-    this.scheduleUpdate("input-state", () => {
-      try {
-        this.security.assertSize(this.editor.innerHTML, "edited document");
-      } catch {
-        const snapshot = this.history[this.historyIndex] ?? "";
-        this.editor.innerHTML = this.security.trustedHTML(
-          snapshot,
-          "last valid history snapshot",
-        );
-        this.security.restoreDeferredStyles(this.editor);
-        this.emitState();
-        return;
-      }
-      this.recordHistory();
-      this.emitChange();
-      this.refreshPageLayout();
-    });
+  /** Capture the pre-edit caret only at a group boundary. */
+  handleBeforeInput(event) {
+    if (this.nativeCommandActive) return;
+    if (event.inputType !== "insertText" || !this.#continuesTyping()) {
+      this.#historyBoundary();
+    }
   }
 
-  /** Routes pasted images to the image plugin and inserts other paste as text. */
-  handlePaste(event) {
-    const clipboard = event.clipboardData;
-    if (!clipboard) return;
+  #continuesTyping() {
+    const group = this.typingGroup;
+    const live = group && this.activeRange(true);
+    return live?.collapsed && live.startContainer === group.node &&
+      live.startOffset === group.offset;
+  }
 
-    const imageItem = Array.from(clipboard.items ?? []).find(
-      (item) => item.kind === "file" && item.type.startsWith("image/"),
-    );
-
-    const imagePlugin = this.plugins.get("image");
-    if (imageItem && imagePlugin) {
-      event.preventDefault();
-      const file = imageItem.getAsFile();
-      if (!file) return;
-      if (imagePlugin.action?.insertFile) {
-        imagePlugin.action.insertFile(this, file);
-      } else {
-        this.ensurePlugin("image").then((plugin) => {
-          if (!this.destroyed) plugin.action.insertFile(this, file);
-        });
-      }
+  handleInput(event) {
+    // A native edit legitimately advances the live caret. Pending snapshots
+    // remain independently validated against their original boundaries.
+    this.selection = null;
+    this.captureSelection();
+    if (this.nativeCommandActive) return;
+    // Commit before another command can run in the same animation frame.
+    if (!this.#validateEditSize()) {
+      this.typingGroup = null;
       return;
     }
+    const caret = this.selection;
+    const typing = event?.inputType === "insertText" && caret?.collapsed;
+    const previous = typing && this.typingGroup && performance.now() - this.typingGroup.time < 1000
+      ? this.typingGroup : null;
+    const group = typing ? {
+      node: caret.startContainer, offset: caret.startOffset, time: performance.now(),
+      key: previous?.key ?? Symbol("typing"),
+    } : null;
+    if (this.recordHistory(false, group)) this.#queueEdit(group?.key);
+  }
 
+  #validateEditSize() {
+    try {
+      this.security.assertSize(this.editor.innerHTML, "edited document");
+      return true;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      const snapshot = this.history[this.historyIndex] ?? "";
+      this.editor.innerHTML = this.security.trustedHTML(snapshot, "last valid history snapshot");
+      this.security.restoreDeferredStyles(this.editor);
+      this.emitState();
+      return false;
+    }
+  }
+
+  /** Read the browser-owned transfer synchronously, before hooks or plugin loads. */
+  handlePaste(event) {
+    if (this.destroyed || event.defaultPrevented || !this.editor.contains(event.target)) return false;
     event.preventDefault();
-    this.restoreSelection();
-    this.execCommand("insertText", clipboard.getData("text/plain"));
+    const rich = this.plugins.has("paste");
+    if (rich) event.stopImmediatePropagation();
+    const clipboard = event.clipboardData;
+    if (!clipboard) return false;
+    this.#historyBoundary();
+    const saved = this.#pasteRange();
+    if (!saved) return false;
+    let html, text, files, types;
+    try {
+      html = rich ? clipboard.getData?.("text/html") : "";
+      text = clipboard.getData?.("text/plain");
+      files = Array.from(clipboard.files ?? []);
+      types = Array.from(clipboard.types ?? []);
+      if (!files.length) {
+        for (const item of Array.from(clipboard.items ?? [])) {
+          if (item?.kind !== "file") continue;
+          const file = item.getAsFile?.();
+          if (file) files.push(file);
+        }
+      }
+    } catch (error) {
+      if (error instanceof DOMException || error instanceof TypeError) return false;
+      throw error;
+    }
+
+    // Without the plugin the original text/image fallback has no rich paste hooks.
+    if (!rich) return this.pasteContent({ text, files }, saved);
+    const payload = {
+      html: String(this.#safePasteHTML(html)),
+      text: typeof text === "string" ? text : "",
+      files, types,
+      sanitizePaste: Boolean(this.options.sanitizePaste),
+      nativeEvent: event,
+      editor: this,
+      cancelled: false,
+      cancel() { this.cancelled = true; },
+    };
+    const pasteEvent = new CustomEvent("editra:paste", {
+      bubbles: true, cancelable: true, detail: payload,
+    });
+    this.editor.dispatchEvent(pasteEvent);
+    if (pasteEvent.defaultPrevented) payload.cancel();
+    const apply = (result) => {
+      if (result === false || payload.cancelled || pasteEvent.defaultPrevented) return false;
+      if (typeof result === "string") payload.html = result;
+      else if (result && typeof result === "object") {
+        if ("html" in result) payload.html = result.html;
+        if ("text" in result) payload.text = result.text;
+      }
+      return this.pasteContent(payload, saved);
+    };
+    const result = typeof this.options.onPaste === "function" ? this.options.onPaste(payload) : undefined;
+    return typeof result?.then === "function" ? result.then(apply) : apply(result);
+  }
+
+  #pasteRange() {
+    const saved = this.snapshotRange();
+    if (saved || this.selection || global.getSelection()?.rangeCount) return saved;
+    // A fresh editor has no caret. Anchor at its end without moving focus on rejection.
+    const range = document.createRange();
+    range.selectNodeContents(this.editor);
+    range.collapse(false);
+    return this.snapshotRange(range);
+  }
+
+  #safePasteHTML(html, trusted = false) {
+    if (typeof html !== "string" || !html.trim()) return "";
+    const { enabled, sanitize } = this.security.config;
+    if (!enabled || !sanitize) return "";
+    try {
+      return this.sanitizeHTML(html, { kind: "paste", trusted });
+    } catch (error) {
+      // The security layer has already reported size, depth or stability violations.
+      if (error instanceof RangeError || error instanceof TypeError) return "";
+      throw error;
+    }
+  }
+
+  /** Check the combined document before restoring focus or touching the live DOM.
+   * Translate the two boundaries into a detached copy so replacement pastes
+   * count only the content that will remain.
+   */
+  #preparePaste(saved, content) {
+    if (!this.isRangeInside(saved)) return null;
+    const copy = this.editor.cloneNode(true);
+    const counterpart = node => this.#nodePath(node).reduce((parent, index) => parent.childNodes[index], copy);
+    const trial = document.createRange();
+    trial.setStart(counterpart(saved.startContainer), saved.startOffset);
+    trial.setEnd(counterpart(saved.endContainer), saved.endOffset);
+    trial.deleteContents();
+    trial.insertNode(content.cloneNode(true));
+    try {
+      this.security.sanitize(copy.innerHTML, { kind: "pasted document" });
+    } catch (error) {
+      if (error instanceof RangeError || error instanceof TypeError) return null;
+      throw error;
+    }
+    this.#historyBoundary(saved);
+    return this.commandRange(saved);
+  }
+
+  /** Shared insertion path for native transfers and programmatic rich paste.
+   * Never restore a range or delete content until an insertion has been accepted.
+   */
+  pasteContent({ html, text, files = [] }, saved = this.#pasteRange()) {
+    if (!this.isRangeInside(saved)) return false;
+    const clean = this.#safePasteHTML(html, true);
+    if (String(clean).trim()) {
+      const fragment = saved.createContextualFragment(clean);
+      this.documentSchema.contract.normalizeDOM(fragment);
+      fragment.querySelectorAll("img:not([src]),iframe:not([src])").forEach(node => node.remove());
+      const media = fragment.querySelector(
+        "img,video,audio,iframe,table,hr,.editra-page-break,.editra-emoji-object,.editra-barcode,.editra-qr-code,[data-editra-document-part]",
+      );
+      if (fragment.textContent.trim() || media || fragment.querySelector("br,svg")) {
+        const range = this.#preparePaste(saved, fragment);
+        if (!range) return false;
+        const last = fragment.lastChild;
+        range.deleteContents();
+        range.insertNode(fragment);
+        if (media) this.rehydrate();
+        const caretAfter = last.closest?.(".editra-media-frame,.editra-table-frame") || last;
+        return this.commitEdit(true, { caretAfter });
+      }
+    }
+
+    const image = Array.isArray(files) && files.find(file =>
+      file instanceof Blob && file.size > 0 && file.type.startsWith("image/"),
+    );
+    const rich = this.plugins.has("paste");
+    if (image && !rich && this.plugins.has("image")) return this.#pasteImage(image, saved);
+    if (typeof text === "string" && text.length) {
+      try {
+        this.security.assertSize(text, "pasted text");
+      } catch (error) {
+        if (error instanceof RangeError) return false;
+        throw error;
+      }
+      if (!this.#preparePaste(saved, document.createTextNode(text))) return false;
+      return this.execCommand("insertText", text);
+    }
+    return image && rich ? this.#pasteImage(image, saved) : false;
+  }
+
+  async #pasteImage(file, saved) {
+    if (!this.security.config.allowDataImages || this.options.disabledPlugins?.includes("image")) return false;
+    let action;
+    if (this.plugins.has("image")) {
+      action = (await this.ensurePlugin("image"))?.action;
+    } else {
+      // Paste-only configurations historically accept images. Reuse the same
+      // reader and limits without enabling image toolbar commands.
+      await this.loadRuntimeScript(PLUGIN_DEFINITIONS.image.file);
+      action = global.EditraPlugins?.image;
+    }
+    if (!action?.insertFile || !this.isRangeInside(saved)) return false;
+    try {
+      return action.insertFile(this, file, {}, saved);
+    } catch (error) {
+      if (error instanceof RangeError) return false;
+      throw error;
+    }
   }
 
   /** Handles object movement/deletion and core keyboard shortcuts. */
@@ -3393,14 +3594,23 @@ class EditraCore {
 
   /** Captures an in-editor selection and updates formatting controls. */
   handleSelectionChange() {
+    if (this.typingGroup && !this.#continuesTyping()) this.typingGroup = null;
     this.scheduleUpdate("selection", () => {
-      this.captureSelection();
+      const saved = this.selection;
+      const live = this.activeRange(true);
+      if (live && this.rangeBoundaries.get(saved)?.reported && this.isRangeInside(saved) &&
+          live.compareBoundaryPoints(Range.START_TO_START, saved) === 0 &&
+          live.compareBoundaryPoints(Range.END_TO_END, saved) === 0) return;
+      if (!this.toolbar.card.contains(document.activeElement) || this.editor.contains(document.activeElement)) {
+        this.captureSelection();
+      }
       this.emitState();
     });
   }
 
   /** Emits the public focus callback with the current editor instance. */
   handleFocus(event) {
+    this.typingGroup = null;
     this.state.focused = true;
     this.emitState();
     if (typeof this.options.onFocus === "function") {
@@ -3410,6 +3620,8 @@ class EditraCore {
 
   /** Emits the public blur callback without discarding saved selection state. */
   handleBlur(event) {
+    this.typingGroup = null;
+    this.captureSelection();
     this.state.focused = false;
     this.emitState();
     if (typeof this.options.onBlur === "function") {
@@ -3426,28 +3638,182 @@ class EditraCore {
     }, 0);
   }
 
-  /** Saves the current in-editor range so toolbar actions can restore it. */
-  captureSelection() {
-    const selection = window.getSelection();
-    if (!selection || !selection.rangeCount) return;
-    const range = selection.getRangeAt(0);
-    if (this.isRangeInside(range)) this.selection = range.cloneRange();
-  }
-
-  /** Restores the last valid range after focus moved to editor controls. */
-  restoreSelection() {
-    if (!this.selection || !this.isRangeInside(this.selection)) return;
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(this.selection);
-  }
-
-  /** Reports whether both boundaries of a range belong to this editor. */
+  /** Reject foreign editors and boundaries inside non-editable objects.
+   * A range around an atomic object has editable parent boundaries and is valid.
+   */
   isRangeInside(range) {
-    return (
-      this.editor.contains(range.commonAncestorContainer) ||
-      range.commonAncestorContainer === this.editor
-    );
+    if (this.destroyed || !this.editor.isConnected || !(range instanceof Range)) return false;
+    const owned = (node) => {
+      if (!node || !this.editor.contains(node)) return false;
+      const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+      return element?.closest('.editra-editor,[contenteditable="false"]') === this.editor;
+    };
+    if (!owned(range.startContainer) || !owned(range.endContainer)) return false;
+    // DOM Ranges are live. Removal can silently retarget even a cloned range.
+    const saved = this.rangeBoundaries.get(range);
+    if (!saved) return true;
+    if (saved.start !== range.startContainer || saved.end !== range.endContainer) return false;
+    // Prepending editor metadata shifts element offsets without moving the
+    // selection relative to its content. Compare the adjacent nodes instead.
+    const startMatches = saved.first
+      ? saved.first === saved.start.childNodes[range.startOffset]
+      : saved.from === range.startOffset;
+    const endMatches = saved.last
+      ? saved.last === saved.end.childNodes[range.endOffset - 1]
+      : saved.to === range.endOffset;
+    if (range.collapsed && saved.from === saved.to && saved.start === saved.end) {
+      if (!saved.first && saved.last) return endMatches;
+      if (saved.first && !saved.last) return startMatches;
+    }
+    return startMatches && endMatches;
+  }
+
+  activeRange(liveOnly = false) {
+    const selection = global.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const old = this.selection;
+    // Removing a subtree also moves the browser selection to its former parent.
+    if (range && old && !this.isRangeInside(old) &&
+        range.startContainer === old.startContainer && range.startOffset === old.startOffset &&
+        range.endContainer === old.endContainer && range.endOffset === old.endOffset) return null;
+    if (this.isRangeInside(range)) return range;
+    return !liveOnly && this.isRangeInside(this.selection) ? this.selection : null;
+  }
+
+  snapshotRange(range = this.activeRange()) {
+    if (!this.isRangeInside(range)) return null;
+    const copy = range.cloneRange();
+    const selection = global.getSelection();
+    const backwards = this.rangeBoundaries.get(range)?.backwards ??
+      (!range.collapsed && selection?.anchorNode === range.endContainer &&
+        selection.anchorOffset === range.endOffset && selection.focusNode === range.startContainer &&
+        selection.focusOffset === range.startOffset);
+    const { startContainer: start, endContainer: end, startOffset: from, endOffset: to } = copy;
+    this.rangeBoundaries.set(copy, {
+      start, end, from, to, backwards, first: start.childNodes[from], last: end.childNodes[to - 1],
+    });
+    return copy;
+  }
+
+  captureSelection() {
+    const live = this.activeRange(true);
+    const saved = this.snapshotRange(live);
+    if (!saved) return false;
+    this.selection = saved;
+    return true;
+  }
+
+  restoreSelection(range = this.selection) {
+    const selection = global.getSelection();
+    const saved = this.snapshotRange(range);
+    if (!selection || !saved) return false;
+    selection.removeAllRanges();
+    if (this.rangeBoundaries.get(saved).backwards && selection.setBaseAndExtent) {
+      selection.setBaseAndExtent(saved.endContainer, saved.endOffset, saved.startContainer, saved.startOffset);
+    } else {
+      selection.addRange(saved.cloneRange());
+    }
+    this.selection = saved;
+    return true;
+  }
+
+  focusForCommand() {
+    if (this.destroyed || (this.selection && !this.restoreSelection())) return false;
+    if (global.getSelection()?.rangeCount && !this.activeRange(true)) return false;
+    this.editor.focus({ preventScroll: true });
+    return true;
+  }
+
+  /** Never substitute another live selection for a failed restoration. */
+  commandRange(saved = this.selection, allowInitialCaret = false) {
+    if (allowInitialCaret && !saved && !this.selection && !global.getSelection()?.rangeCount) {
+      this.placeCaretAtEnd();
+    }
+    if (saved && !this.restoreSelection(saved)) return null;
+    return this.activeRange(true);
+  }
+
+  containingBlock(range = this.activeRange(), selector = "p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,th,table,figure,form,section,article") {
+    if (!this.isRangeInside(range)) return null;
+    const node = range.commonAncestorContainer;
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const block = element?.closest(selector);
+    return block && this.editor.contains(block) ? block : null;
+  }
+
+  placeCaret(node, offset = 0) {
+    if (!(node instanceof Element || node instanceof Text) || !this.editor.contains(node) ||
+        node.matches?.("img,br,hr,input,video,iframe") || !Number.isInteger(offset) ||
+        offset < 0 || offset > (node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length)) return false;
+    const range = document.createRange();
+    range.setStart(node, offset);
+    range.collapse(true);
+    return this.restoreSelection(range);
+  }
+
+  #nodePath(node) {
+    const path = [];
+    while (node !== this.editor) {
+      const parent = node.parentNode;
+      path.push(Array.prototype.indexOf.call(parent.childNodes, node));
+      node = parent;
+    }
+    return path.reverse();
+  }
+
+  // Parsing HTML merges adjacent text siblings, including those split by paste.
+  #historyPoint(node, offset) {
+    if (node.childNodes[offset - 1] instanceof Text && node.childNodes[offset] instanceof Text) {
+      node = node.childNodes[offset];
+      offset = 0;
+    }
+    while (node instanceof Text && node.previousSibling instanceof Text) {
+      node = node.previousSibling;
+      offset += node.length;
+    }
+    return { path: this.#nodePath(node), offset };
+  }
+
+  // Bookmarks contain no live nodes. Replacing innerHTML invalidates DOM ranges.
+  #historySelection(range = this.activeRange()) {
+    const saved = this.snapshotRange(range);
+    if (!saved) return null;
+    return {
+      start: this.#historyPoint(saved.startContainer, saved.startOffset),
+      end: this.#historyPoint(saved.endContainer, saved.endOffset),
+      backwards: this.rangeBoundaries.get(saved).backwards,
+    };
+  }
+
+  #historyBoundary(range = this.activeRange()) {
+    this.typingGroup = null;
+    const bookmark = this.#historySelection(range);
+    if (bookmark && this.historyIndex >= 0) this.historySelections[this.historyIndex] = bookmark;
+  }
+
+  #restoreBookmark(bookmark) {
+    if (!bookmark) return this.placeCaretAtEnd();
+    // Normalization or hydration can remove a descendant. Stop at the nearest
+    // surviving editable boundary, never inside a non-editable object.
+    const resolve = ({ path, offset }) => {
+      let node = this.editor;
+      for (const index of path) {
+        const child = node.childNodes[index];
+        if (!child || child.matches?.('[contenteditable="false"],.editra-editor,br,img,hr,input,video,iframe')) {
+          offset = index;
+          break;
+        }
+        node = child;
+      }
+      return [node, Math.min(offset, node instanceof CharacterData ? node.length : node.childNodes.length)];
+    };
+    const range = document.createRange();
+    range.setStart(...resolve(bookmark.start));
+    range.setEnd(...resolve(bookmark.end));
+    const saved = this.snapshotRange(range);
+    if (!saved) return this.placeCaretAtEnd();
+    this.rangeBoundaries.get(saved).backwards = bookmark.backwards;
+    return this.restoreSelection(saved);
   }
 
   /**
@@ -3456,77 +3822,79 @@ class EditraCore {
    * are enforced to keep long editing sessions bounded.
    *
    * @param {boolean} [force=false] Store even when normal batching would skip.
-   * @returns {void}
+   * @returns {boolean} Whether a new snapshot was recorded.
    */
-  recordHistory(force = false) {
+  recordHistory(force = false, group = null) {
+    if (this.destroyed) return false;
+    const merge = group && group.key === this.typingGroup?.key;
     const html = this.editor.innerHTML;
-    if (!force && this.history[this.historyIndex] === html) return;
+    if (!force && this.history[this.historyIndex] === html) {
+      if (!group) this.typingGroup = null;
+      return false;
+    }
 
-    const discarded = this.history.splice(this.historyIndex + 1);
-    this.historyBytes -= discarded.reduce(
-      (total, snapshot) => total + snapshot.length * 2,
-      0,
-    );
-    this.history.push(html);
+    this.typingGroup = group;
+    const keep = this.historyIndex + (merge ? 0 : 1);
+    for (let i = keep; i < this.history.length; i++) {
+      this.historyBytes -= this.history[i].length * 2;
+    }
+    this.history.length = this.historySelections.length = keep + 1;
+    this.history[keep] = html;
+    this.historySelections[keep] = this.#historySelection();
     this.historyBytes += html.length * 2;
     while (
       this.history.length > 1 &&
       (this.history.length > this.options.historyLimit ||
         this.historyBytes > this.options.historyByteLimit)
     ) {
+      this.historySelections.shift();
       const removed = this.history.shift();
       this.historyBytes -= removed.length * 2;
     }
     this.historyIndex = this.history.length - 1;
     this.emitState();
+    return true;
   }
 
   /** Moves one step backward through sanitized document history. */
   undo() {
-    if (this.destroyed || this.historyIndex <= 0) return false;
-    this.historyIndex -= 1;
-    this.restoreHistory();
-    return true;
+    return this.restoreHistory(this.historyIndex - 1);
   }
 
   /** Moves one step forward through sanitized document history. */
   redo() {
-    if (
-      this.destroyed ||
-      this.historyIndex >= this.history.length - 1
-    ) {
-      return false;
-    }
-    this.historyIndex += 1;
-    this.restoreHistory();
-    return true;
+    return this.restoreHistory(this.historyIndex + 1);
   }
 
-  /** Replaces live content with the selected history snapshot and rehydrates it. */
-  restoreHistory() {
-    const snapshot = this.history[this.historyIndex];
-    this.scheduleUpdate("history", () => {
-      this.editor.innerHTML = this.security.trustedHTML(
-        snapshot,
-        "history snapshot",
-      );
-      this.security.restoreDeferredStyles(this.editor);
-      this.rehydrate();
-      this.placeCaretAtEnd();
-      this.emitChange();
-      this.emitState();
-    });
+  /** Validate before changing either the live document or the history cursor. */
+  restoreHistory(index = this.historyIndex) {
+    if (this.destroyed || !this.editor.isConnected) return false;
+    this.typingGroup = null;
+    const snapshot = this.history[index];
+    if (typeof snapshot !== "string" || snapshot.length * 2 > this.options.historyByteLimit) return false;
+    let trustedHTML;
+    try {
+      trustedHTML = this.security.trustedHTML(snapshot, "history snapshot");
+    } catch (error) {
+      if (error instanceof RangeError || error instanceof TypeError) return false;
+      throw error;
+    }
+    if (snapshot.trim() && !String(trustedHTML).trim()) return false;
+    this.editor.innerHTML = trustedHTML;
+    this.historyIndex = index;
+    this.selection = null;
+    this.selectedObject = null;
+    this.security.restoreDeferredStyles(this.editor);
+    this.rehydrate();
+    this.#restoreBookmark(this.historySelections[index]);
+    this.emitState();
+    this.#queueEdit();
+    return true;
   }
 
   /** Places a collapsed selection at the end of the editable surface. */
   placeCaretAtEnd() {
-    const range = document.createRange();
-    range.selectNodeContents(this.editor);
-    range.collapse(false);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    this.selection = range.cloneRange();
+    return this.placeCaret(this.editor, this.editor.childNodes.length);
   }
 
   /**
@@ -3552,15 +3920,14 @@ class EditraCore {
   }
 
   /** Synchronizes textarea state and invokes the public change callback. */
-  emitChange() {
-    const html = this.serializeHTML();
+  emitChange(html = this.serializeHTML(), text = this.editor.textContent ?? "") {
     if (this.host instanceof HTMLTextAreaElement) {
       this.host.value = html;
     }
     if (typeof this.options.onChange === "function") {
       this.options.onChange({
         html,
-        text: this.editor.textContent ?? "",
+        text,
         editor: this.editor,
       });
     }
@@ -3618,15 +3985,7 @@ class EditraCore {
 
   /** Reads computed formatting and selected-object properties for toolbar state. */
   getSelectionFormattingState() {
-    const liveSelection = global.getSelection();
-    let range = null;
-    if (liveSelection?.rangeCount) {
-      const candidate = liveSelection.getRangeAt(0);
-      if (this.isRangeInside(candidate)) range = candidate;
-    }
-    if (!range && this.selection && this.isRangeInside(this.selection)) {
-      range = this.selection;
-    }
+    const range = this.activeRange();
     if (!range) return null;
 
     let selectionNode = range.startContainer;
@@ -3656,9 +4015,7 @@ class EditraCore {
     }
 
     const style = getComputedStyle(element);
-    const block = element.closest(
-      "p,div,h1,h2,h3,h4,h5,h6,li,blockquote,pre,td,th,table,figure,form,section,article",
-    ) || this.editor;
+    const block = this.containingBlock(range) || this.editor;
     const blockStyle = getComputedStyle(block);
     const normalizeColor = (value) => {
       const match = String(value || "").match(
@@ -3909,7 +4266,7 @@ class EditraCore {
         frame.removeAttribute("aria-selected");
       });
     return String(
-      this.security.sanitize(clone.innerHTML, {
+      this.sanitizeHTML(this.documentSchema.contract.normalize(clone).innerHTML, {
         trusted: false,
         kind: "serialized output",
       }),
@@ -4043,7 +4400,7 @@ class EditraCore {
   setHTML(html) {
     if (this.destroyed) return;
     const code = String(
-      this.security.sanitize(html, {
+      this.sanitizeHTML(html, {
         trusted: false,
         kind: "setHTML input",
       }),
@@ -4060,6 +4417,7 @@ class EditraCore {
         "setHTML input",
       );
       this.security.restoreDeferredStyles(this.editor);
+      this.selection = null;
       if (this.pendingCode === code) this.pendingCode = null;
       this.syncImportedDocumentLayout();
       this.rehydrate();
@@ -4073,7 +4431,7 @@ class EditraCore {
   setCode(html) {
     if (this.destroyed) return;
     const code = String(
-      this.security.sanitize(html, {
+      this.sanitizeHTML(html, {
         trusted: false,
         kind: "setCode input",
       }),
@@ -4090,6 +4448,7 @@ class EditraCore {
         "setCode input",
       );
       this.security.restoreDeferredStyles(this.editor);
+      this.selection = null;
       if (this.pendingCode === code) this.pendingCode = null;
       this.syncImportedDocumentLayout();
       this.rehydrate();
@@ -4146,8 +4505,9 @@ class EditraCore {
     }
     this.destroyed = true;
 
+    this.editor.removeEventListener("beforeinput", this.handleBeforeInput);
     this.editor.removeEventListener("input", this.handleInput);
-    this.editor.removeEventListener("paste", this.handlePaste);
+    this.editor.removeEventListener("paste", this.handlePaste, this.plugins.has("paste"));
     this.editor.removeEventListener("keydown", this.handleKeydown, true);
     this.editor.removeEventListener("click", this.handleEditorClick);
     this.editor.removeEventListener("pointerdown", this.handleResizePointerDown);
@@ -4167,8 +4527,8 @@ class EditraCore {
     this.notice?.remove();
     this.menubar?.destroy();
     this.toolbar.destroy();
-    this.cleanups.forEach((cleanup) => cleanup());
-    this.cleanups.clear();
+    const failures = this.#releaseCleanups();
+    this.pluginLoads.clear();
     this.security?.destroy();
 
     if (this.frameId !== null) window.cancelAnimationFrame(this.frameId);
@@ -4176,7 +4536,11 @@ class EditraCore {
     this.pendingCode = null;
     this.state = Object.create(null);
     this.selection = null;
+    this.rangeBoundaries = new WeakMap();
     this.selectedObject = null;
+    this.typingGroup = null;
+    this.historySelections.length = 0;
+    this.historyIndex = -1;
     this.history.length = 0;
     this.historyBytes = 0;
     this.plugins.clear();
@@ -4203,6 +4567,7 @@ class EditraCore {
     this.options.onThemeToggle = null;
     this.options.onLanguageChange = null;
     this.options.onSecurityViolation = null;
+    if (failures.length) throw new AggregateError(failures, "Editra plugin cleanup failed");
   }
 }
 
