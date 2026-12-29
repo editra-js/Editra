@@ -6,10 +6,10 @@
   "metadata": {
     "component": {
       "type": "application",
-      "bom-ref": "pkg:npm/editra-js@1.1.1",
+      "bom-ref": "pkg:npm/editra-js@1.0.1",
       "name": "editra-js",
-      "version": "1.1.1",
-      "purl": "pkg:npm/editra-js@1.1.1",
+      "version": "1.0.1",
+      "purl": "pkg:npm/editra-js@1.0.1",
       "licenses": [
         {
           "license": {
@@ -1273,15 +1273,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/cross-spawn@7.0.6",
+      "bom-ref": "pkg:npm/cross-spawn@7.1.2",
       "name": "cross-spawn",
-      "version": "7.0.6",
+      "version": "7.1.2",
       "scope": "optional",
-      "purl": "pkg:npm/cross-spawn@7.0.6",
+      "purl": "pkg:npm/cross-spawn@7.1.2",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "b95d903963f69d6ceccb668ca7c69189b862f5d9731791e0879487681f4e893184c834e2249cb1d2ecb9d505ddc966ed00736e6b85c9cd429c6b73b3294777bc"
+          "content": "f013cadabfac2960bcb038a74702f0ac532ada55d3041c33618101f4b882ce77ccbab3a2e053af41f96add738b186f873dd3125697be93fb3debe02d0c43a03e"
         }
       ],
       "licenses": [
@@ -1294,21 +1294,21 @@
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz"
+          "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz"
         }
       ]
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/dompurify@3.4.13",
+      "bom-ref": "pkg:npm/dompurify@3.5.2",
       "name": "dompurify",
-      "version": "3.4.13",
+      "version": "3.5.2",
       "scope": "required",
-      "purl": "pkg:npm/dompurify@3.4.13",
+      "purl": "pkg:npm/dompurify@3.5.2",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "daf998228aa3cded9dfa46a43fc4bf9d2e6c85fb25e7cee4cf012370695376292c5158051e7142b0b603563fc936a2553906464980539aec9cbf43e87709a731"
+          "content": "46fac9b82ebabeb8688fea97eca24233c6f8f37d566246afd0d6a4459867013dbcdc22016137e5f3bc0092a3baafd38f2890e868d70c7b13504480d6f786b33a"
         }
       ],
       "licenses": [
@@ -1321,7 +1321,7 @@
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.13.tgz"
+          "url": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.2.tgz"
         }
       ]
     },
@@ -1354,15 +1354,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/enhanced-resolve@5.24.3",
+      "bom-ref": "pkg:npm/enhanced-resolve@5.24.5",
       "name": "enhanced-resolve",
-      "version": "5.24.3",
+      "version": "5.24.5",
       "scope": "optional",
-      "purl": "pkg:npm/enhanced-resolve@5.24.3",
+      "purl": "pkg:npm/enhanced-resolve@5.24.5",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "3f02a8a16f495338797219987c73372109793a42b6bb6366d35d4c81e66bb2cdc9985ada531fdfaab7fbf2493c194318a226f1ff5e0c7704e5ff558a906ed3a5"
+          "content": "2f597c4cdbe89a6e94556e41db9dc01b141a81242bfaf1b084c96badf452daa9a1c78e8032931524a4182ef5986f2b13318f15a2270ebf31f3a0731bcb307ee0"
         }
       ],
       "licenses": [
@@ -1375,7 +1375,7 @@
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/enhanced-resolve/-/enhanced-resolve-5.24.3.tgz"
+          "url": "https://registry.npmjs.org/enhanced-resolve/-/enhanced-resolve-5.24.5.tgz"
         }
       ]
     },
@@ -1651,15 +1651,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/fast-uri@3.1.5",
+      "bom-ref": "pkg:npm/fast-uri@3.1.9",
       "name": "fast-uri",
-      "version": "3.1.5",
+      "version": "3.1.9",
       "scope": "optional",
-      "purl": "pkg:npm/fast-uri@3.1.5",
+      "purl": "pkg:npm/fast-uri@3.1.9",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "807c00d4ef4b0c870aba730a84e6d2fc78a6c2d7a13b59cf50408a02ee53a4a81a3b5f5f716125e1b96259ed635b1545bc85f3b498e34382fc5d0d4453d7fb27"
+          "content": "852ff45addd86b4e37a0a5ecd2c231acca4a4084d784c2c8ad500a2978b8828cc60bdbfb6115959d7219ce334f4ced3633d05dc4b096a8ad7245780dce257225"
         }
       ],
       "licenses": [
@@ -1672,7 +1672,7 @@
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/fast-uri/-/fast-uri-3.1.5.tgz"
+          "url": "https://registry.npmjs.org/fast-uri/-/fast-uri-3.1.9.tgz"
         }
       ]
     },
@@ -2974,15 +2974,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/terser@5.49.0",
+      "bom-ref": "pkg:npm/terser@5.51.4",
       "name": "terser",
-      "version": "5.49.0",
+      "version": "5.51.4",
       "scope": "optional",
-      "purl": "pkg:npm/terser@5.49.0",
+      "purl": "pkg:npm/terser@5.51.4",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "48d8839d7c874abc557083ad55b50bcdc4e69e2522c1c57b3707728f5b7056e6de4e66e3a1af29ebd28a0e97e476839abee338fc6466d7eca423caaa9dabc7a0"
+          "content": "54f8b50a40ef0962c6515213a1cb4d046f8d7476d25f038f8c7267437a5d0745e49da95d9c8efac1290014e1b157665d93338fe5dea0a50e5ce7c5ef0e0851bf"
         }
       ],
       "licenses": [
@@ -2995,7 +2995,7 @@
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/terser/-/terser-5.49.0.tgz"
+          "url": "https://registry.npmjs.org/terser/-/terser-5.51.4.tgz"
         }
       ]
     },
@@ -3023,6 +3023,33 @@
         {
           "type": "distribution",
           "url": "https://registry.npmjs.org/source-map-support/-/source-map-support-0.5.21.tgz"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/typescript@5.9.3",
+      "name": "typescript",
+      "version": "5.9.3",
+      "scope": "optional",
+      "purl": "pkg:npm/typescript@5.9.3",
+      "hashes": [
+        {
+          "alg": "SHA-512",
+          "content": "8e5d6f6733c38a72ebf5e52ddc9feded5e8580d130f508ef04f772b33f4a7d00c3e357d0ac2d98e2f290762694a454f86d795bd511e12e9a7cc2d9ba3394e04b"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz"
         }
       ]
     },
@@ -3109,15 +3136,15 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/webpack@5.109.0",
+      "bom-ref": "pkg:npm/webpack@5.109.2",
       "name": "webpack",
-      "version": "5.109.0",
+      "version": "5.109.2",
       "scope": "optional",
-      "purl": "pkg:npm/webpack@5.109.0",
+      "purl": "pkg:npm/webpack@5.109.2",
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "be89ab9e0b245555c4645f6c3197d801de295d95277da59d246945f814cd17e80904229809006739e54f96b877f44c25ee7942b22ac3a65332ea8e60f7124706"
+          "content": "53dfdcbcbcf139b28d119f7e4ed76aac7339ffdcf796097673e7380736ea1b1150bd0bc102af3bcaa97903ca50fabacc6d2e3de8c649785e5e9d5067748cb687"
         }
       ],
       "licenses": [
@@ -3130,7 +3157,7 @@
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/webpack/-/webpack-5.109.0.tgz"
+          "url": "https://registry.npmjs.org/webpack/-/webpack-5.109.2.tgz"
         }
       ]
     },
@@ -3299,17 +3326,18 @@
   ],
   "dependencies": [
     {
-      "ref": "pkg:npm/editra-js@1.1.1",
+      "ref": "pkg:npm/editra-js@1.0.1",
       "dependsOn": [
         "pkg:npm/@fontsource%2Flibre-barcode-128@5.3.0",
         "pkg:npm/@fontsource%2Flibre-barcode-39@5.3.0",
         "pkg:npm/@fontsource%2Flibre-barcode-ean13-text@5.3.0",
         "pkg:npm/@playwright%2Ftest@1.61.1",
-        "pkg:npm/dompurify@3.4.13",
+        "pkg:npm/dompurify@3.5.2",
         "pkg:npm/jsbarcode@3.11.6",
         "pkg:npm/qrcode-generator@2.0.4",
+        "pkg:npm/typescript@5.9.3",
         "pkg:npm/webpack-cli@6.0.1",
-        "pkg:npm/webpack@5.109.0"
+        "pkg:npm/webpack@5.109.2"
       ]
     }
   ]

@@ -73,7 +73,7 @@ assert.ok(releaseWorkflow.includes("actions/attest-build-provenance@v4"));
 assert.ok(!securityWorkflow.includes("ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION"));
 assert.ok(!releaseWorkflow.includes("ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION"));
 assert.ok(licenseValidator.includes("AGPL-3.0-or-later"));
-assert.equal(packageMetadata.dependencies.dompurify, "3.4.13");
+assert.equal(packageMetadata.dependencies.dompurify, "3.5.2");
 assert.equal(packageMetadata.dependencies["qrcode-generator"], "2.0.4");
 assert.equal(packageMetadata.dependencies.jsbarcode, "3.11.6");
 assert.equal(packageMetadata.devDependencies["@fontsource/libre-barcode-128"], "5.3.0");

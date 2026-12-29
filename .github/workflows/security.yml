@@ -41,8 +41,29 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci --ignore-scripts
-      - run: npx playwright install --with-deps chromium firefox webkit
-      - run: npm run test:cross-browser
+      - id: browsers
+        run: npx playwright install --with-deps chromium firefox webkit
+      # Keep independent Firefox processes for long Linux runs. Each test
+      # belongs to one shard. A failed shard still fails the browser job.
+      - name: Run Firefox in isolated shards
+        shell: bash
+        run: |
+          failed=0
+          for shard in 1 2 3 4; do
+            npm run test:cross-browser -- --project=firefox --shard="$shard/4" --output="test-results/firefox-$shard" || failed=1
+          done
+          exit "$failed"
+      - name: Run Chromium and WebKit
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        run: npm run test:cross-browser -- --project=chromium --project=webkit --output=test-results/other
+      - name: Preserve Playwright failure context
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: browser-error-context
+          path: test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
 
   dependency-review:
     if: github.event_name == 'pull_request'
