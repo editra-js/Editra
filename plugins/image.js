@@ -100,6 +100,7 @@
     }
 
     function handleOutside(event) {
+      if (core.toolbar?.popup?.panel === dialog) return;
       if (!dialog.contains(event.target) && event.target !== trigger) close();
     }
 
@@ -169,7 +170,7 @@
     return insertImageCommand(core, options);
   }
 
-  ImagePlugin.insertFile = function insertFile(core, file, options = {}) {
+  ImagePlugin.insertFile = function insertFile(core, file, options = {}, pasteRange = null) {
     if (!(file instanceof Blob)) return false;
     if (file.size > core.security.config.maxMediaBytes) {
       core.security.violation("media-size", "Image exceeds the media limit.", {
@@ -178,6 +179,7 @@
       });
       throw new RangeError("Editra rejected an oversized image.");
     }
+    const saved = pasteRange || core.snapshotRange();
     const reader = new FileReader();
     let unregister = () => {};
 
@@ -191,12 +193,14 @@
       () => {
         unregister();
         if (core.destroyed || typeof reader.result !== "string") return;
+        if (pasteRange && !core.isSafeMediaUrl(reader.result, true)) return;
+        if (!pasteRange && saved && !core.restoreSelection(saved)) return;
         core.insertImage(reader.result, {
           source: "bytes",
           alt: options.alt,
           name: options.name || file.name || "clipboard-image",
           mime: options.mime || file.type || "application/octet-stream",
-        });
+        }, pasteRange);
       },
       { once: true },
     );

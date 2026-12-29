@@ -53,6 +53,9 @@ async function selectContents(page, selector) {
     selection.addRange(range);
     editor.captureSelection();
   }, selector);
+  await page.evaluate(() => new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  ));
 }
 
 test("formatting combination example renders semantic working markup", async ({ page }) => {
@@ -77,6 +80,9 @@ for (const [theme, hostType] of CONFIGURATIONS) {
       const control = toolbar.locator(`[data-command="${command}"]`);
       await control.dispatchEvent("pointerdown");
       await control.selectOption(value);
+      await page.evaluate(() => new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ));
     };
     const click = async (command) => {
       await toolbar.locator(`[data-command="${command}"]`).click();

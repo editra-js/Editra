@@ -9,5 +9,5 @@
     "lib": ["ES2022", "DOM"],
     "skipLibCheck": false
   },
-  "files": ["editra.test.ts", "global.test.ts"]
+  "files": ["editra.test.ts", "global.test.ts", "adapters.mts"]
 }

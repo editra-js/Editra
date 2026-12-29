@@ -138,6 +138,7 @@
     }
 
     function handleOutside(event) {
+      if (core.toolbar?.popup?.panel === dialog) return;
       if (!dialog.contains(event.target) && event.target !== trigger) close();
     }
 

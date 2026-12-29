@@ -21,6 +21,19 @@ const config: EditraConfig = {
 
 async function useEditra(): Promise<void> {
   const editor: EditraInstance = await Editra.init(config);
+  type RecordData = Parameters<EditraInstance["renderTemplate"]>[0];
+  type Batch = Awaited<ReturnType<EditraInstance["renderTemplateBatch"]>>;
+  type IsolatedPreview = ReturnType<IsolatedEditraInstance["previewRenderedTemplate"]>;
+  const record: RecordData = { fields: { title: "Report" }, rows: { items: [{ description: "Lighting", value: "Checked" }] } };
+  const fragment = editor.renderTemplate(record);
+  if (fragment.valid) fragment.html.trim();
+  const view = editor.previewRenderedTemplate(record);
+  if (view === true) editor.exitPreviewMode();
+  else if (view) view.errors[0].path.trim();
+  const batch: Batch = await editor.renderTemplateBatch([record], { format: "html", paginated: true });
+  for (const item of batch.results) {
+    if (item.valid && item.format === "html") item.pageCount?.toFixed();
+  }
   editor.setHTML("<p>Hello</p>");
   editor.getCode().toUpperCase();
   await editor.executeCommand("insertMergeField", "Name");
@@ -37,6 +50,12 @@ async function useEditra(): Promise<void> {
     isolationUrl: "https://documents.example.test/frame.html",
   });
   (await isolated.getCode()).toUpperCase();
+  const preview: IsolatedPreview = isolated.previewRenderedTemplate(record);
+  if (await preview === true) await isolated.exitPreviewMode();
+  const files: Batch = await isolated.renderTemplateBatch([record], { format: "docx" });
+  for (const item of files.results) {
+    if (item.valid && item.format === "docx") item.blob.arrayBuffer();
+  }
   await isolated.destroy();
 }
 

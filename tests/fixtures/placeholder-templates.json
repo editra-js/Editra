@@ -1,0 +1,4 @@
+{
+  "patient": "<h2>Patient report</h2><p>PatientName: <span data-editra-placeholder=\"PatientName\" data-editra-placeholder-required=\"true\" data-editra-placeholder-sensitive=\"true\">{PatientName}</span></p><ul><li>Review on <span data-editra-placeholder=\"Review\" data-editra-placeholder-type=\"date\">{Review}</span></li></ul>",
+  "invoice": "<h2>Invoice</h2><table><tbody><tr><th>Total</th><td><span data-editra-placeholder=\"Total\" data-editra-placeholder-type=\"currency\" data-editra-placeholder-format=\"USD\" data-editra-placeholder-required=\"true\">{Total}</span></td></tr></tbody></table>"
+}

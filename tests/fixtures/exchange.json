@@ -1,0 +1,5 @@
+{
+  "proposal": "<header hidden data-editra-document-part=\"header\" data-editra-definition='{\"template\":\"Annual proposal\"}'>header</header><footer hidden data-editra-document-part=\"footer\" data-editra-definition='{\"template\":\"Page {{page}}\"}'>footer</footer><h1>Service proposal</h1><p>Payment due in 30 days.</p>",
+  "student": "<h2>Student progress</h2><ol><li>Math<ul><li>Algebra</li></ul></li></ol>",
+  "wordTable": "<table><tbody><tr><th>Subject</th><th>Grade</th></tr><tr><td>English</td><td>A</td></tr></tbody></table>"
+}

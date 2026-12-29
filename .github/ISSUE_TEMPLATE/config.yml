@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/editra-js/Editra/security/policy
+    about: Use the private reporting instructions before sharing any security details.
+  - name: Read the Editra documentation
+    url: https://www.editra.in/docs/documentation.html
+    about: Find setup instructions, API guidance and working examples.

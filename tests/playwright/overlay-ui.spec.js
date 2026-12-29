@@ -179,3 +179,95 @@ test("whole-table selection keeps the toolbar and row actions return to cell edi
   expect(await page.evaluate(() => overlayEditor.state.tableSelected)).toBe(false);
   await expect(page.locator(".editra-editor tr")).toHaveCount(4);
 });
+
+test.describe("menu activation and scroll anchoring", () => {
+  test.use({ hasTouch: true });
+  for (const theme of ["Word", "Classic"]) {
+    test(theme + " chooser follows its menu and closes when clipped", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await editor(page, theme);
+      await page.evaluate(() => {
+        document.body.style.paddingTop = "120px";
+        document.body.style.paddingBottom = "1600px";
+        window.scrollTo(0, 0);
+      });
+      const trigger = page.getByRole("button", { name: "Format", exact: true });
+      const list = page.locator(".editra-menu-list:visible");
+      const item = list.locator('[data-command="setForeColor"]');
+      const chooser = page.locator(".editra-menu-chooser");
+      await trigger.hover();
+      await expect(list).toHaveCount(0);
+      await trigger.tap();
+      await item.hover();
+      await expect(chooser).toHaveCount(0);
+      await item.tap();
+      await expect(chooser).toBeVisible();
+      await page.mouse.move(1, 1);
+      await page.evaluate(() => window.scrollBy(0, 80));
+      await expect.poll(() => page.evaluate(() => {
+        const { openMenu, openMenuList, chooser, chooserParent } = overlayEditor.menubar;
+        const anchor = openMenu.querySelector("button").getBoundingClientRect();
+        return Math.max(Math.abs(openMenuList.getBoundingClientRect().top - anchor.bottom - 4),
+          Math.abs(chooser.getBoundingClientRect().top - chooserParent.getBoundingClientRect().top));
+      })).toBeLessThan(2);
+      await item.click();
+      await expect(chooser).toHaveCount(0);
+      await item.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(chooser).toBeVisible();
+      await page.keyboard.press("ArrowLeft");
+      await expect(item).toBeFocused();
+      await trigger.click();
+      await expect(list).toHaveCount(0);
+      await trigger.click();
+      await page.evaluate(() => {
+        const bar = overlayEditor.menubar.element;
+        bar.style.position = "fixed";
+        bar.style.top = "24px";
+        window.scrollBy(0, 40);
+      });
+      await expect.poll(async () => Math.abs((await list.boundingBox()).y -
+        await trigger.evaluate(el => el.getBoundingClientRect().bottom + 4))).toBeLessThan(2);
+      await trigger.evaluate(el => { el.closest(".editra-menubar").style.top = "-200px"; window.scrollBy(0, 40); });
+      await expect(list).toHaveCount(0);
+      await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+  }
+});
+
+test("command submenu tracks a scrolling editor container and toggles on click", async ({ page }) => {
+  await editor(page);
+  await page.evaluate(() => {
+    const card = overlayEditor.toolbar.card;
+    const box = document.createElement("div");
+    box.id = "scroll-host";
+    box.style.cssText = "height:600px;overflow:auto";
+    card.before(box);
+    box.append(card);
+    card.style.marginTop = "100px";
+    // Reparenting invalidates the original DOM selection.
+    overlayEditor.editor.focus({ preventScroll: true });
+    overlayEditor.placeCaret(overlayEditor.editor.querySelector("p").firstChild, 1);
+  });
+  const trigger = page.locator(".editra-menubar").getByRole("button", { name: "Insert", exact: true });
+  const item = page.getByRole("menuitem", { name: "Image", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Insert image", exact: true });
+  await trigger.click();
+  await item.click();
+  await expect(dialog).toBeVisible();
+  await page.locator("#scroll-host").evaluate(el => { el.scrollTop = 60; });
+  await expect.poll(async () => {
+    const anchor = await trigger.boundingBox();
+    const list = await page.locator(".editra-menu-list:visible").boundingBox();
+    return Math.max(Math.abs(list.y - anchor.y - anchor.height - 4),
+      Math.abs((await dialog.boundingBox()).y - (await item.boundingBox()).y));
+  }).toBeLessThan(2);
+  await item.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(item).toBeFocused();
+  await item.click();
+  await expect(dialog).toBeVisible();
+  await page.locator("#scroll-host").evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});

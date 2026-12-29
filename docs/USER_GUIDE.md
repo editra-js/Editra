@@ -2,14 +2,32 @@
 
 Version 1.0.1
 
+## Try the document template prototype
+
+Run `node serve.js` from the repository root. Open the [standalone demo](../examples/document-templates.html)
+at `http://localhost:8080/examples/document-templates.html`. Use fictional data.
+
+1. Choose **Invoice** or **Report**. Switching samples discards changes.
+2. Enter the **First record** fields. Required fields have an asterisk. Use **Add item** and **Remove item** to change the repeated rows. Keep at least one item.
+3. Choose **Preview first record** to review the result, or **Generate first HTML** or **Generate first DOCX** to create a single download link. Correct any highlighted fields.
+4. Compare the preview with **Source template from getCode()**. The source keeps one marked row.
+5. Download HTML or DOCX, or open the browser print dialog. Choose **Return to template** before editing again.
+6. **Batch HTML** and **Batch DOCX** include the other sample record. Use **Advanced batch data** only if you want to edit the full JSON array. A failed record shows its position and error.
+
+The demo starts with a marked row. To build your own template in an editor with the
+`table` and `productivity` plugins, select a body cell and choose **Table tools → Row → Repeat row**.
+Enter the section key, then use **Row → Insert placeholder** inside that row.
+Use **Edit repeated row** to rename the key or **Remove repetition** to keep the row without expansion.
+See the [record format and limitations](./API_REFERENCE.md#repeated-row-templates).
+
 ## Installation
 
 ### npm
 
-The intended public package command is:
+Install the package and serve its contents at `/vendor/editra/` on your application origin.
 
 ```bash
-npm install editra-js
+npm install editra-js@1.0.1
 ```
 
 Import the ES-module entry and Word theme, then initialize with a selector and options:
@@ -21,6 +39,7 @@ import "editra-js/themes/word.css";
 const editor = await Editra.init({
   selector: "#editra-editor",
   theme: "Word",
+  baseUrl: "/vendor/editra/",
   plugins: ["formatting", "table", "image"]
 });
 ```
@@ -30,73 +49,36 @@ CommonJS projects use the same API:
 ```js
 const Editra = require("editra-js");
 
-const editor = await Editra.init({
-  selector: "#editra-editor",
-  plugins: ["bold", "italic", "underline"]
-});
+async function mountEditor() {
+  return Editra.init({
+    selector: "#editra-editor",
+    baseUrl: "/vendor/editra/",
+    plugins: ["bold", "italic", "underline"]
+  });
+}
 ```
 
 The configuration-object form is the documented initialization pattern. The
 legacy positional selector overload remains supported for compatibility.
 
-The package is published under the unscoped `editra-js` name. Install the locally generated package archive when you need a pre-release check, and use `editra-js` in production integrations.
-
 ### CDN
 
-The currently published GitHub-backed jsDelivr build is:
-
-```html
-<div id="editra-editor"></div>
-<link rel="stylesheet"
-      href="https://cdn.jsdelivr.net/gh/editra-js/Editra@v1.0.1/themes/word.css">
-<script src="https://cdn.jsdelivr.net/gh/editra-js/Editra@v1.0.1/dist/editra.js"></script>
-<script>
-  await Editra.init({
-    selector: "#editra-editor",
-    theme: "Word"
-  });
-</script>
-```
-
-After this package is published under the `editra-js` name, jsDelivr usage is:
-
-```html
-<div id="editra-editor"></div>
-<link rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/editra-js/themes/word.css">
-<script src="https://cdn.jsdelivr.net/npm/editra-js/dist/editra.min.js"></script>
-<script>
-  await Editra.init({
-    selector: "#editra-editor",
-    theme: "Word"
-  });
-</script>
-```
-
-The equivalent unpkg links are:
-
-```html
-<link rel="stylesheet"
-      href="https://unpkg.com/editra-js/themes/word.css">
-<script src="https://unpkg.com/editra-js/dist/editra.min.js"></script>
-```
-
-Both npm CDNs must serve the complete release treeâ€”`dist/`, `core/`, `plugins/`, `ui/`, and `themes/`. Pin `/editra-js@1.0.1/` instead of `/editra/` when deterministic production builds are required.
+The [jsDelivr package listing](https://cdn.jsdelivr.net/npm/editra-js@1.0.1/)
+and [unpkg package listing](https://unpkg.com/editra-js@1.0.1/) let you inspect
+the published files. A script URL alone does not provide the complete
+runtime. Serve the package assets together on your application's origin.
+See the [CDN migration guide](CDN_MIGRATION.md) for deployment planning.
 
 ### Local files
 
-The planned first-party CDN will serve immutable, versioned assets from
-`https://cdn.editra.in`. Until its deployment is verified, use one of the
-published endpoints above. Deployment and migration details are documented in
-[CDN_MIGRATION.md](CDN_MIGRATION.md).
-
-Copy `core/`, `plugins/`, `ui/`, and `themes/` into the same web project. Add one editor host, the Word stylesheet, the core script, and initialization:
+From a repository checkout, place this example at the root alongside the
+`core/`, `plugins/`, `ui/` and `themes/` directories.
 
 ```html
 <div id="editra-editor"></div>
 <link rel="stylesheet" href="./themes/word.css">
 <script src="./core/editor.js"></script>
-<script>
+<script type="module">
   await Editra.init({ selector: "#editra-editor", theme: "Word" });
 </script>
 ```
@@ -342,6 +324,17 @@ Use 100% print scale and disable browser-supplied print headers/footers for best
 | Revision History | Compare and restore snapshots | [Collaboration](../examples/collaboration.html) |
 | Print | Print full configured pages | [Export](../examples/export.html) |
 | Print text area only | Crop printing to document content | [Custom print](../examples/custom-print.html) |
+
+### Saving a reusable template
+
+In the [export demo](../examples/export.html), choose Save HTML or Export DOCX
+to retain typed placeholders for future edits in Editra. Keep the original
+template if someone else will edit the Word file. External applications can
+discard Editra metadata. Export from a merged view to share populated text.
+Review the file before sharing because the package contains a copy of its
+source. Browser exports require separate server-side validation and approval
+for signing. See the [student report example](../examples/framework.html)
+for form synchronization and DOCX download.
 
 ### Styled Word and HTML imports
 

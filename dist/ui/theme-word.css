@@ -750,3 +750,68 @@ html[data-editra-theme-mode="light"] .editra-revision-overlay {
     height: 32px !important;
   }
 }
+
+/* Keep the configured toolbar in DOM order and allow a single touch scroll row. */
+.editra-toolbar .editra-context-delete { display: none; }
+
+.editra-toolbar :is(button, select, input):focus-visible,
+.editra-menubar button:focus-visible {
+  outline: 2px solid #1454ab !important;
+  outline-offset: -2px;
+}
+.editra-theme-dark :is(.editra-toolbar, .editra-menubar) :focus-visible {
+  outline-color: #9dceff !important;
+}
+
+.editra-card .editra-editor [data-editra-placeholder] {
+  color: #523596;
+  background: #f0eaff;
+}
+.editra-card.editra-theme-dark .editra-editor [data-editra-placeholder] {
+  color: #ede6ff;
+  background: #493c69;
+}
+
+@media (max-width: 720px), (pointer: coarse) and (max-width: 960px) {
+  .editra-card .editra-toolbar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    max-width: 100%;
+    scrollbar-width: thin;
+    scroll-padding-inline: 6px;
+    overscroll-behavior-inline: contain;
+  }
+  .editra-card .editra-toolbar > * { flex-shrink: 0; }
+  .editra-card .editra-toolbar :is(.editra-tool, .editra-tool-select),
+  .editra-card .editra-menu-trigger {
+    touch-action: manipulation;
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  .editra-card .editra-menubar { overflow-x: auto; }
+  .editra-toolbar[data-context="object"] .editra-context-delete {
+    display: inline-flex;
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    color: #fff !important;
+    background: #992833 !important;
+    padding-inline: 12px;
+  }
+  .editra-card .editra-toolbar[data-context="text"] {
+    box-shadow: inset 0 -3px #2864dc;
+  }
+  .editra-card .editra-resize-handle::after {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .editra-media-frame.is-object-selected .editra-resize-handle { opacity: 1; }
+}
+
+html[data-editra-theme-mode="dark"] .editra-media-dialog input::placeholder { color: #c2cbd7; opacity: 1; }
+.editra-theme-dark .editra-editor :is(td, th) { border-color: #8d9fb3; }

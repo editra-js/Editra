@@ -785,6 +785,7 @@ async function verifyRealObjectMovement(page, browserName) {
         await page.goto(`http://127.0.0.1:${port}/`, {
           waitUntil: "networkidle",
         });
+        await page.waitForFunction(() => document.querySelector("#editra-editor")?.editraInstance?.commands.has("setPageSize"));
         const metadata = await page.evaluate(() => ({
           title: document.title,
           charset: document.characterSet,
@@ -1220,6 +1221,8 @@ async function verifyRealObjectMovement(page, browserName) {
         const marketplace = await page.evaluate(async () => {
           const registry = await fetch("../plugins/registry.json").then((response) => response.json());
           const manifest = registry.plugins.find((plugin) => plugin.id === "spell-checker");
+          globalThis.marketplaceEditor.setCode("<p>Check this this phrase.</p>");
+          await new Promise(requestAnimationFrame);
           await globalThis.marketplaceEditor.installCommunityPlugin(manifest);
           const installed = await globalThis.marketplaceEditor.getInstalledCommunityPlugins();
           const frame = document.querySelector('[data-editra-plugin-id="spell-checker"]');
@@ -1233,14 +1236,8 @@ async function verifyRealObjectMovement(page, browserName) {
           'iframe[data-editra-plugin-id="spell-checker"]',
         );
         await sandboxLocator.locator("#check").waitFor({ state: "visible" });
-        const sandboxFrame = page.frames().find((frame) =>
-          frame.url().endsWith("/community/spell-checker/index.html"),
-        );
-        if (!sandboxFrame) throw new Error(`${name} sandbox frame did not navigate.`);
         await sandboxLocator.locator("#check").click();
-        await sandboxFrame.waitForFunction(
-          () => document.querySelector("#result")?.textContent !== "Ready.",
-        );
+        await sandboxLocator.locator("#result").filter({ hasText: "Possible repeated words: this" }).waitFor();
         if (
           !marketplace.installed.includes("spell-checker") ||
           marketplace.sandbox !== "allow-scripts" ||

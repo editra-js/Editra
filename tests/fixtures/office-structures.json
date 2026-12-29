@@ -1,0 +1,7 @@
+{
+  "word": "<p class='MsoListParagraphCxSpFirst'><span style='mso-list:Ignore'>1.<span>&nbsp;</span></span><strong>Plan</strong></p><p class='MsoListParagraphCxSpLast'><span style='mso-list:Ignore'>2.</span>Review</p><table class='MsoTableGrid' style='border-collapse:collapse'><tr><td style='background-color:#e1f0ff;border:1px solid black' onclick='bad()'><p class='MsoNormal'>Budget</p></td><td>100</td></tr></table>",
+  "sheets": "<table><colgroup><col style='width:120px'><col style='width:64px'></colgroup><tbody><tr><td rowspan='2'>North</td><td data-sheets-value='42' style='text-align:right'>42</td></tr><tr><td><a href='javascript:bad()'>Total</a><script>bad()</script></td></tr></tbody></table>",
+  "docs": "<table style='border-collapse:collapse'><tbody><tr><td><p><span>Item</span></p><ul style='list-style-type:square'><li><p>Phase</p></li><ol><li><h3>Detail</h3></li></ol></ul></td></tr></tbody></table>",
+  "excel": "<!--StartFragment--><table xmlns:x='urn:schemas-microsoft-com:office:excel' style='border-collapse:collapse'><tr><td colspan='2' class='xl65'>Order total</td></tr><tr><td>Subtotal</td><td x:num='1240.5' style='mso-number-format:Currency'>$1,240.50</td></tr></table><!--EndFragment-->",
+  "plain": "1. One\n   - A <tag>\n   - B\n2. Two"
+}

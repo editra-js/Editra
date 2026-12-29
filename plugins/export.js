@@ -38,10 +38,10 @@
   }
 
   /** Measures document content height after accounting for page padding. */
-  function coveredContentHeight(core, style) {
-    const editorTop = core.editor.getBoundingClientRect().top;
+  function coveredContentHeight(surface, style) {
+    const editorTop = surface.getBoundingClientRect().top;
     let bottom = Number.parseFloat(style.paddingTop) || 0;
-    [...core.editor.children].forEach((child) => {
+    [...surface.children].forEach((child) => {
       if (
         child.hidden ||
         child.matches("[data-editra-document-part],.editra-page-break")
@@ -57,23 +57,23 @@
   }
 
   /** Collects physical dimensions, margins, page count, and export mode. */
-  function pageMetrics(core, options = {}) {
-    const editorStyle = getComputedStyle(core.editor);
+  function pageMetrics(core, surface, options = {}) {
+    const editorStyle = getComputedStyle(surface);
     const contentOnly = Boolean(
       options.contentOnly && core.options.theme === "Classic",
     );
-    const width = core.editor.getBoundingClientRect().width ||
+    const width = surface.getBoundingClientRect().width ||
       Number.parseFloat(core.options.editorWidth) || 816;
     const configuredHeight = core.resolveEditorPixels(
       core.options.editorHeight,
       "1056px",
     );
     const height = contentOnly
-      ? Math.max(1, coveredContentHeight(core, editorStyle))
+      ? Math.max(1, coveredContentHeight(surface, editorStyle))
       : configuredHeight;
-    const explicit = core.editor.querySelectorAll(".editra-page-break").length + 1;
+    const explicit = surface.querySelectorAll(".editra-page-break").length + 1;
     const importedPages = [
-      ...core.editor.querySelectorAll(
+      ...surface.querySelectorAll(
         ":scope > section[data-editra-imported-document='docx']",
       ),
     ];
@@ -94,8 +94,8 @@
         ? importedPages.length
       : Math.max(
           explicit,
-          Number(core.state.pageCount) || 1,
-          Math.ceil(Math.max(height, core.editor.scrollHeight) / height),
+          surface === core.editor ? Number(core.state.pageCount) || 1 : 1,
+          Math.ceil(Math.max(height, surface.scrollHeight) / height),
         );
     return {
       width: importedWidth || width,
@@ -159,8 +159,8 @@
   }
 
   /** Reads a persisted header or footer definition from document metadata. */
-  function readPart(core, part) {
-    const source = core.editor.querySelector(
+  function readPart(surface, part) {
+    const source = surface.querySelector(
       `[data-editra-document-part="${part}"]`,
     );
     if (!source) return null;
@@ -176,17 +176,21 @@
    * header per segment. The live table is only measured and is never modified.
    */
   function splitTableAcrossPages(
-    core,
+    surface,
     node,
     pages,
     metrics,
     forcedPage,
+    flow,
   ) {
     if (node.nodeType !== Node.ELEMENT_NODE) return false;
     const table = node.matches("table") ? node : node.querySelector("table");
     if (
       !table ||
-      table.dataset.editraKeepTableTogether === "true"
+      (!node.matches("table,.editra-table-frame")) ||
+      table.querySelector("td[rowspan]:not([rowspan='1']),th[rowspan]:not([rowspan='1'])") ||
+      (table.dataset.editraKeepTableTogether === "true" &&
+        (!flow || table.getBoundingClientRect().height <= flow.capacity))
     ) {
       return false;
     }
@@ -199,9 +203,28 @@
     );
     if (!bodyRows.length) return false;
 
-    const editorTop = core.editor.getBoundingClientRect().top;
+    const editorTop = surface.getBoundingClientRect().top;
     const groups = new Map();
+    const headerHeight = header?.getBoundingClientRect().height || 0;
     bodyRows.forEach((row) => {
+      if (flow) {
+        const height = row.getBoundingClientRect().height;
+        const first = !groups.size;
+        const heading = first ? headerHeight + (table.caption?.getBoundingClientRect().height || 0) : 0;
+        const required = first ? heading : table.dataset.editraRepeatHeader !== "false" ? headerHeight : 0;
+        if (height + required > flow.capacity && table.dataset.editraGeneratedRows === "true" &&
+            (table.dataset.editraAllowRowSplitting === "false" || table.dataset.editraKeepRowsTogether === "true")) {
+          throw new RangeError("Generated table row and heading exceed printable page height.");
+        }
+        if (flow.used && flow.used + heading + height > flow.capacity) {
+          flow.advance();
+          if (!first && table.dataset.editraRepeatHeader !== "false") flow.used = headerHeight;
+        }
+        flow.used += heading + height;
+        if (!groups.has(flow.page)) groups.set(flow.page, []);
+        groups.get(flow.page).push(row);
+        return;
+      }
       const naturalPage = Math.max(
         forcedPage,
         Math.floor(
@@ -213,7 +236,15 @@
       if (!groups.has(pageIndex)) groups.set(pageIndex, []);
       groups.get(pageIndex).push(row);
     });
-    if (groups.size < 2) return false;
+    if (!flow && groups.size < 2) return false;
+    if (flow && groups.size > 1) {
+      const copies = groups.size - 1;
+      for (const child of table.children) {
+        if (child.tagName === "COLGROUP" || (child === header && table.dataset.editraRepeatHeader !== "false")) {
+          flow.reserve(child, copies);
+        }
+      }
+    }
 
     [...groups.entries()].forEach(([pageIndex, rows], segmentIndex) => {
       const tableClone = table.cloneNode(false);
@@ -228,13 +259,15 @@
         });
       if (
         header &&
-        table.dataset.editraRepeatHeader !== "false"
+        (segmentIndex === 0 || table.dataset.editraRepeatHeader !== "false")
       ) {
         tableClone.append(header.cloneNode(true));
       }
       const body = document.createElement("tbody");
-      rows.forEach((row) => body.append(row.cloneNode(true)));
+      const foot = document.createElement("tfoot");
+      rows.forEach((row) => (row.parentElement === table.tFoot ? foot : body).append(row.cloneNode(true)));
       tableClone.append(body);
+      if (foot.rows.length) tableClone.append(foot);
 
       let segment = tableClone;
       if (node !== table) {
@@ -267,12 +300,29 @@
    * Groups cloned document nodes by their measured physical page.
    * Work is chunked to avoid freezing the browser during large exports.
    */
-  async function paginate(core, options = {}) {
-    await nextFrame();
-    core.refreshPageLayout();
-    const metrics = pageMetrics(core, options);
-    const pages = Array.from({ length: metrics.pageCount }, () => []);
-    const nodes = [...core.editor.childNodes];
+  async function paginate(core, surface, options = {}) {
+    const metrics = pageMetrics(core, surface, options);
+    // Expanded rows have no editor flow spacers. Pack measured content in order,
+    // reserving both margins and each continuation's running table header.
+    const generated = !metrics.contentOnly && surface.querySelector('table[data-editra-generated-rows="true"]');
+    const pages = Array.from({ length: generated ? 1 : metrics.pageCount }, () => []);
+    const flow = generated && {
+      capacity: Math.max(1, metrics.height - parseFloat(metrics.paddingTop) - parseFloat(metrics.paddingBottom)),
+      page: 0, used: 0,
+      bytesLeft: core.security.config.maxDocumentBytes,
+      nodesLeft: core.security.config.maxNodes,
+      reserve(node, copies) {
+        this.nodesLeft -= (1 + core.security.assertDOM(node)) * copies;
+        this.bytesLeft -= core.security.assertSize(node.outerHTML, "running table header") * copies;
+        if (this.nodesLeft < 0 || this.bytesLeft < 0) throw new RangeError("Running table headers exceed export limits.");
+      },
+      advance() {
+        pages.push([]);
+        this.page++;
+        this.used = 0;
+      },
+    };
+    const nodes = [...surface.childNodes];
     let forcedPage = 0;
 
     for (let start = 0; start < nodes.length; start += 250) {
@@ -282,7 +332,9 @@
           node.nodeType === Node.ELEMENT_NODE &&
           node.classList.contains("editra-page-break")
         ) {
-          forcedPage = Math.min(forcedPage + 1, pages.length - 1);
+          if (flow) flow.advance();
+          forcedPage = flow ? flow.page : Math.min(forcedPage + 1, pages.length - 1);
+          pages[forcedPage].explicitBreak = true;
           return;
         }
         let naturalPage = forcedPage;
@@ -294,28 +346,37 @@
         }
         if (
           splitTableAcrossPages(
-            core,
+            surface,
             node,
             pages,
             metrics,
             forcedPage,
+            flow,
           )
         ) {
           return;
         }
-        const pageIndex = Math.min(naturalPage, pages.length - 1);
         const clone = cleanClone(node);
-        if (clone) pages[pageIndex].push(clone);
+        if (!clone) return;
+        if (flow && node.nodeType === Node.ELEMENT_NODE) {
+          const style = getComputedStyle(node);
+          const height = node.getBoundingClientRect().height +
+            (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+          if (flow.used && flow.used + height > flow.capacity) flow.advance();
+          flow.used += height;
+        }
+        pages[flow ? flow.page : Math.min(naturalPage, pages.length - 1)].push(clone);
       });
       if (start + 250 < nodes.length) await nextFrame();
     }
 
+    metrics.pageCount = pages.length;
     return {
       pages,
       metrics,
       parts: {
-        header: readPart(core, "header"),
-        footer: readPart(core, "footer"),
+        header: readPart(surface, "header"),
+        footer: readPart(surface, "footer"),
       },
     };
   }
@@ -328,7 +389,7 @@
       @page { size: ${width} ${height}; margin: 0; }
       * { box-sizing: border-box; }
       html, body { margin: 0; padding: 0; background: #e9eaed; }
-      body { color: ${metrics.color}; font-family: ${metrics.fontFamily}; font-size: ${metrics.fontSize}; line-height: ${metrics.lineHeight}; }
+      body { color: ${metrics.color}; font-family: ${metrics.fontFamily.replaceAll("<", "\\3c ")}; font-size: ${metrics.fontSize}; line-height: ${metrics.lineHeight}; }
       .editra-export-page {
         position: relative; width: ${width}; height: ${height}; min-width: ${width};
         min-height: ${height}; margin: 0 auto 18px; overflow: hidden; color: inherit;
@@ -399,6 +460,9 @@
         break-inside: avoid; page-break-inside: avoid;
       }
       table[data-editra-repeat-header="true"] thead { display: table-header-group; }
+      .editra-export-page:has(table[data-editra-generated-rows="true"][data-editra-allow-row-splitting="true"]) {
+        height: auto; overflow: visible;
+      }
       table tfoot { display: table-footer-group; }
       .editra-tab { display: inline-block; min-width: 2.5em; white-space: pre; }
       .editra-tab[data-editra-tab-stop] { min-width: 1px; }
@@ -416,7 +480,9 @@
     metrics,
     title = "Editra document",
     parts = {},
+    layout,
   ) {
+    let remaining = core.security.config.maxDocumentBytes;
     const sections = pages
       .map((nodes, index) => {
         const content = String(core.sanitizeHTML(nodes
@@ -426,27 +492,63 @@
               : node.outerHTML,
           )
           .join(""), { kind: "export page" }));
-        const header = resolvePart(parts.header, index + 1, pages.length);
-        const footer = resolvePart(parts.footer, index + 1, pages.length);
-        return `<section class="editra-export-page" data-editra-page="${index + 1}" aria-label="Page ${index + 1}">${header ? `<header class="editra-export-header">${header}</header>` : ""}<div class="editra-export-content">${content}</div>${footer ? `<footer class="editra-export-footer">${footer}</footer>` : ""}</section>`;
+        const header = core.sanitizeHTML(resolvePart(parts.header, index + 1, pages.length), { kind: "export header" });
+        const footer = core.sanitizeHTML(resolvePart(parts.footer, index + 1, pages.length), { kind: "export footer" });
+        remaining -= core.security.assertSize(content + header + footer, "export pages", remaining);
+        return `<section class="editra-export-page" data-editra-page="${index + 1}"${nodes.explicitBreak ? ' data-editra-explicit-break="true"' : ""} aria-label="Page ${index + 1}">${header ? `<header class="editra-export-header">${header}</header>` : ""}<div class="editra-export-content">${content}</div>${footer ? `<footer class="editra-export-footer">${footer}</footer>` : ""}</section>`;
       })
       .join("");
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="generator" content="Editra"><title>${escapeHTML(title)}</title><style>${exportCSS(metrics)}</style></head><body data-editra-page-size="${escapeHTML(metrics.pageSize)}" data-editra-orientation="${escapeHTML(metrics.orientation)}">${sections}</body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="generator" content="Editra"><title>${escapeHTML(title)}</title><style>${exportCSS(metrics)}</style></head><body data-editra-exchange="${escapeHTML(JSON.stringify({ layout, parts }))}" data-editra-page-size="${escapeHTML(metrics.pageSize)}" data-editra-orientation="${escapeHTML(metrics.orientation)}">${sections}</body></html>`;
   }
 
   /** Creates the shared paginated representation used by every export format. */
-  async function createExport(core, options = {}) {
-    const result = await paginate(core, options);
-    return {
-      ...result,
-      html: documentHTML(
-        core,
-        result.pages,
-        result.metrics,
-        options.title || "Editra document",
-        result.parts,
-      ),
+  async function createExport(core, options = {}, rendered) {
+    const current = () => rendered || core._placeholderExportSurface();
+    const surface = current();
+    const initial = rendered?.innerHTML;
+    await nextFrame();
+    if (core.destroyed || !surface.isConnected || surface !== current() || (rendered && initial !== surface.innerHTML)) throw new Error("Export view changed");
+    if (surface === core.editor) core.refreshPageLayout();
+    const start = surface.innerHTML;
+    const clone = surface.cloneNode(true);
+    clone.querySelectorAll("[data-editra-ui], [data-editra-table-handle], .editra-resize-handle").forEach(node => node.remove());
+    clone.querySelectorAll(".is-object-selected,.is-table-selected").forEach(node => {
+      node.classList.remove("is-object-selected", "is-table-selected");
+      node.removeAttribute("aria-selected");
+    });
+    const source = String(core.sanitizeHTML(clone.innerHTML, { kind: "export source" }));
+    const result = await paginate(core, surface, options);
+    if (!surface.isConnected || surface !== current() || start !== surface.innerHTML || core.destroyed) {
+      throw new Error("Export view changed");
+    }
+    const { metrics, parts } = result;
+    const layout = { width: metrics.width, height: metrics.height, pageSize: metrics.pageSize,
+      orientation: metrics.orientation };
+    for (const side of ["Top", "Right", "Bottom", "Left"]) {
+      const key = side.toLowerCase();
+      const margin = core.state.margins?.[key];
+      layout[key] = Number.parseFloat(margin?.endsWith("px") ? margin : metrics["padding" + side]) || 0;
+    }
+    for (const part of Object.values(parts)) {
+      if (part) part.template = String(core.sanitizeHTML(part.template, { kind: "export page part" }));
+    }
+    const html = documentHTML(core, result.pages, metrics, options.title || "Editra document", parts, layout);
+    core.security.assertSize(html, "export document");
+    core.security.assertDOM(core.security.parseHTML(html).body);
+    return { ...result, source, layout, html };
+  }
+
+  async function exportDOCX(core, options = {}, rendered) {
+    const surface = rendered || core._placeholderExportSurface();
+    const checkView = () => {
+      if (!surface.isConnected || (!rendered && core._placeholderExportSurface() !== surface)) {
+        throw new Error("Export view changed");
+      }
     };
+    const plugin = await core.ensurePlugin("productivity");
+    checkView();
+    if (!plugin?.action?.writeDocx) throw new Error("DOCX export requires the productivity plugin.");
+    return plugin.action.writeDocx(core, await createExport(core, options, rendered), options, checkView);
   }
 
   /** Exports or downloads a self-contained page-aware HTML document. */
@@ -473,6 +575,7 @@
       "</style>",
       `.editra-export-page{mso-page-break-after:always;} .editra-export-page:last-child{mso-page-break-after:auto;} @page EditraSection{size:${result.metrics.widthCSS} ${result.metrics.heightCSS};margin:0;} .editra-export-page{page:EditraSection;}</style>`,
     );
+    core.security.assertSize(wordHTML, "Word export");
     if (options.download !== false) {
       core.downloadFile(
         options.fileName || "editra-document.doc",
@@ -531,6 +634,7 @@
   /** Routes a generic export request to PDF, Word, or HTML. */
   function exportDocument(core, options = {}) {
     const format = String(options.format || "html").toLowerCase();
+    if (format === "docx") return exportDOCX(core, options);
     if (format === "pdf") return exportPDF(core, options);
     if (format === "word" || format === "doc") return exportWord(core, options);
     return exportHTML(core, options);
@@ -553,6 +657,7 @@
   function install(core) {
     if (installations.has(core)) return installations.get(core);
     const handlers = {
+      exportDOCX: (options) => exportDOCX(core, options),
       exportPDF: (options) => exportPDF(core, options),
       exportWord: (options) => exportWord(core, options),
       exportHTML: (options) => exportHTML(core, options),
@@ -585,6 +690,29 @@
     install(core);
     return options === undefined ? true : exportDocument(core, options);
   }
+
+  ExportPlugin.renderDocument = async (core, html, format) => {
+    const surface = core.editor.cloneNode(false);
+    surface.removeAttribute("id");
+    surface.hidden = false;
+    surface.inert = true;
+    surface.contentEditable = "false";
+    const body = core.security.parseHTML(core.sanitizeHTML(html, { kind: "batch export" })).body;
+    while (body.firstChild) surface.append(body.firstChild);
+    core.security.restoreDeferredStyles(surface);
+    Object.assign(surface.style, { position: "absolute", visibility: "hidden", top: "0", left: "0",
+      width: getComputedStyle(core.placeholderView || core.editor).width });
+    core.editor.after(surface);
+    try {
+      if (format === "html") {
+        const result = await createExport(core, {}, surface);
+        return { format, html: result.html, pageCount: result.metrics.pageCount };
+      }
+      return await exportDOCX(core, { download: false }, surface);
+    } finally {
+      surface.remove();
+    }
+  };
 
   ExportPlugin.install = install;
   ExportPlugin.hydrate = install;

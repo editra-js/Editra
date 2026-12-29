@@ -1739,6 +1739,12 @@ body {
   margin-top: 10px;
 }
 
+.editra-merge-custom input[type="checkbox"] {
+  width: auto;
+  height: auto;
+}
+
+.editra-editor [data-editra-placeholder],
 .editra-merge-field {
   display: inline-block;
   padding: 0.05em 0.35em;
@@ -2681,7 +2687,7 @@ body {
   --editra-ui-border: #c4c4c4;
   --editra-ui-hover: #f0f0f0;
   --editra-ui-active: #e6efff;
-  --editra-ui-blue: #2977ff;
+  --editra-ui-blue: #185ab7;
 }
 :root[data-editra-theme-mode="dark"] {
   --editra-ui-paper: #262626;
@@ -2689,6 +2695,7 @@ body {
   --editra-ui-border: #555;
   --editra-ui-hover: #3a3a3a;
   --editra-ui-active: #193b68;
+  --editra-ui-blue: #99c9ff;
 }
 html:root :is(.editra-menu-list, .editra-menu-chooser, .editra-control-menu, .editra-media-dialog, .editra-help-dialog, .editra-emoji-picker, .editra-productivity-overlay, .editra-comment-composer, .editra-revision-overlay, .editra-comments-sidebar, .editra-table-picker, .editra-table-balloon, .editra-table-panel) {
   box-sizing: border-box;
@@ -2766,8 +2773,8 @@ html:root :is(.editra-media-dialog, .editra-help-dialog, .editra-emoji-picker, .
 html:root :is(.editra-media-dialog, .editra-help-dialog, .editra-emoji-picker, .editra-productivity-overlay, .editra-comment-composer, .editra-revision-overlay) button:hover { background: var(--editra-ui-hover) !important; }
 html:root :is(.editra-media-dialog, .editra-productivity-overlay, .editra-comment-composer) :is(button[type="submit"], [data-editra-link-submit]) {
   color: #fff !important;
-  border-color: var(--editra-ui-blue) !important;
-  background: var(--editra-ui-blue) !important;
+  border-color: #185ab7 !important;
+  background: #185ab7 !important;
 }
 html:root .editra-file-button { border: 1px solid var(--editra-ui-border); border-radius: 2px; color: var(--editra-ui-ink); background: var(--editra-ui-hover); }
 html:root :is(.editra-control-menu, .editra-menu-chooser) :focus-visible { outline: 2px solid var(--editra-ui-blue); outline-offset: -1px; }

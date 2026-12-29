@@ -1,5 +1,7 @@
 # Editra Standards and Compliance
 
+See the [accessibility checks and manual release review](ACCESSIBILITY.md).
+
 ## Scope
 
 This document is a technical control mapping for Editra 1.0.1. It is not a certification. Compliance belongs to the complete deployed application, including identity, APIs, storage, infrastructure, monitoring, policies, and operating procedures.
@@ -68,7 +70,7 @@ Editra has no analytics, tracking pixel, cloud upload, or automatic draft persis
 - `tests/unit/security-contract.test.js`: dependency, sanitizer, export, no-eval, and lifecycle contracts.
 - `tests/playwright/enterprise.spec.js`: Chromium/Firefox/WebKit matrix.
 - `.github/workflows/security.yml` checks the build, dependency audit, committed SBOM, CodeQL and package on pull requests, pushes to main, weekly runs and manual runs. Pull requests also run dependency review. If the dependency graph returns 403 or 404, the workflow reports the fallback and runs the audit and license checks.
-- Chromium, Firefox and WebKit run independently. Firefox uses four sequential shards. The `browser-matrix` check requires all engines to pass. Failed jobs retain available Playwright error contexts for seven days. Use synthetic data in test fixtures.
+- Chromium, Firefox and WebKit run independently. Firefox runs on a virtual display with twelve sequential shards to limit browser process lifetime. The `browser-matrix` check requires all engines to pass. Failed jobs retain available Playwright error contexts for seven days. Use synthetic data in test fixtures.
 - Both workflows pin external Actions to commit SHAs. Review upstream changes and the version comment when updating pins.
 - `docs/PERFORMANCE.md`: benchmark procedure, budgets, and results.
 

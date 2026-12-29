@@ -14,8 +14,12 @@
   /** Returns serialized message size, or infinity for uncloneable values. */
   function bytes(value) {
     try {
-      const text = JSON.stringify(value);
-      return new TextEncoder().encode(text).byteLength;
+      let binary = 0;
+      const text = JSON.stringify(value, (_, item) => {
+        if (item instanceof Blob) binary += item.size;
+        return item;
+      });
+      return new TextEncoder().encode(text).byteLength + binary;
     } catch {
       return Number.POSITIVE_INFINITY;
     }
@@ -185,10 +189,11 @@
         rejectReady(error);
         cleanup(error);
       } else if (message.type === "response") {
-        const record = pending.get(String(message.requestId));
+        if (typeof message.requestId !== "string") return;
+        const record = pending.get(message.requestId);
         if (!record) return;
         clearTimeout(record.timer);
-        pending.delete(String(message.requestId));
+        pending.delete(message.requestId);
         if (message.error) record.reject(new Error(String(message.error)));
         else record.resolve(message.result);
       } else if (message.type === "event") {
@@ -217,6 +222,9 @@
       setCode: (html) => request("setCode", [String(html ?? "")]),
       setHTML: (html) => request("setCode", [String(html ?? "")]),
       setJSON: (documentModel) => request("setJSON", [documentModel]),
+      previewRenderedTemplate: (data) => request("executeCommand", ["previewRenderedTemplate", data]),
+      renderTemplateBatch: (records, options) => request("renderTemplateBatch", [records, options]),
+      exitPreviewMode: () => request("executeCommand", ["exitPreviewMode"]),
       focus: () => request("focus"),
       executeCommand: (name, ...args) =>
         request("executeCommand", [String(name), ...args]),

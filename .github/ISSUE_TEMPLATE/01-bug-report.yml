@@ -1,0 +1,63 @@
+name: Bug report
+description: Report unexpected behavior in Editra or a broken integration.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a public issue. Use fictional data and remove credentials, private URLs and personal information.
+        [Report suspected vulnerabilities privately](https://github.com/editra-js/Editra/security/policy).
+  - type: input
+    id: version
+    attributes:
+      label: Editra version or commit
+      placeholder: "For example, editra-js 1.0.1 from npm or a Git commit ID"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+      description: Include versions and any relevant device, keyboard or assistive technology.
+  - type: dropdown
+    id: theme
+    attributes:
+      label: Editor theme
+      options:
+        - Word
+        - Classic
+        - Both
+        - Unknown or not applicable
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host element
+      options:
+        - div
+        - textarea
+        - Both
+        - Unknown or not applicable
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the example page or minimal setup, relevant plugins and the exact editing actions.
+      placeholder: |
+        1. Open the tables example.
+        2. Select the text in the first cell.
+        3. Apply bold and undo.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Actual behavior
+      description: Describe what happened and how often. Include redacted errors or screenshots if helpful.
+    validations:
+      required: true

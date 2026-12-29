@@ -1,30 +1,35 @@
 (function () {
   "use strict";
   const pluginId = "spell-checker";
+  const { token, parentOrigin } = JSON.parse(window.name);
+  window.name = "";
+  const channel = new MessageChannel();
+  const button = document.querySelector("#check");
   const pending = new Map();
   let sequence = 0;
 
   function request(capability, payload = {}) {
     const requestId = `${pluginId}-${++sequence}`;
     parent.postMessage(
-      { source: "editra-plugin", pluginId, type: "request", requestId, capability, payload },
-      "*",
+      { source: "editra-plugin", pluginId, token, type: "request", requestId, capability, payload },
+      parentOrigin,
     );
     return new Promise((resolve, reject) => pending.set(requestId, { resolve, reject }));
   }
 
-  addEventListener("message", (event) => {
+  channel.port1.onmessage = (event) => {
     const message = event.data;
-    if (!message || message.source !== "editra-host" || message.pluginId !== pluginId) return;
+    if (!message || message.source !== "editra-host" || message.pluginId !== pluginId || message.token !== token) return;
+    if (message.type === "init") button.disabled = false;
     if (message.type === "response") {
       const operation = pending.get(message.requestId);
       if (!operation) return;
       pending.delete(message.requestId);
       message.error ? operation.reject(new Error(message.error)) : operation.resolve(message.result);
     }
-  });
+  };
 
-  document.querySelector("#check").addEventListener("click", async () => {
+  button.addEventListener("click", async () => {
     const output = document.querySelector("#result");
     try {
       const text = await request("document.readText");
@@ -40,5 +45,5 @@
     }
   });
 
-  parent.postMessage({ source: "editra-plugin", pluginId, type: "ready" }, "*");
+  parent.postMessage({ source: "editra-plugin", pluginId, token, type: "ready" }, parentOrigin, [channel.port2]);
 })();

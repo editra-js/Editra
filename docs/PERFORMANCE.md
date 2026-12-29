@@ -29,12 +29,20 @@ npx playwright install chromium firefox webkit
 npm run test:cross-browser
 ```
 
-On the 2026-07-27 local release run, Chrome completed the 1,000-paragraph,
-67,893-byte case in 10 ms initialization, 33 ms render, and 23 ms input-frame
-time. Edge recorded 10 ms, 32 ms, and 23 ms respectively. Results are
-environment-dependent and must not be compared across different hardware as a
-formal performance claim. CI stores the benchmark in the test page's
-`data-benchmark` attribute for regression inspection.
+Run **npm run test:stress** separately on an idle machine. The Chromium
+test times initialization, rendering 1,000 and 10,000 paragraphs, three
+synchronous input events, rich paste, undo and redo. Each timing includes
+two animation frames. A separate 200-row table checks pagination and HTML
+export. The test checks disposal and reinitialization, including object URL
+revocation, pending work, and history capped at four entries and 4 MiB for
+this fixture.
+
+[Windows sample](../tests/production/benchmarks-win32.json) records a single
+local run in milliseconds. Compare repeated runs on matching hardware and
+browser builds. These values are diagnostic only. A burst shares one change
+callback and layout refresh. A command closes the burst to preserve callback
+order. Snapshot and DOM work still scales with document size, so large
+documents can block typing even when callbacks are batched.
 
 ## Large-document strategy
 

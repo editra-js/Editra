@@ -63,12 +63,7 @@
     const colorMenuItem = document.querySelector(
       '.editra-menu-list:not([hidden]) [data-command="setForeColor"]',
     );
-    colorMenuItem?.dispatchEvent(
-      new PointerEvent("pointerover", {
-        bubbles: true,
-        relatedTarget: formatTrigger,
-      }),
-    );
+    colorMenuItem?.click();
     const inlineChooser = document.querySelector(".editra-menu-chooser");
     const itemRect = colorMenuItem?.getBoundingClientRect();
     const chooserRect = inlineChooser?.getBoundingClientRect();
@@ -783,6 +778,7 @@
     const backgroundControl = document.querySelector(
       '.editra-color-tool[data-command="setBackgroundColor"]',
     );
+    backgroundControl?.scrollIntoView({ block: "center", inline: "nearest" });
     backgroundControl?.click();
     const colorChooser = document.querySelector(
       ".editra-menu-chooser--setbackgroundcolor",
@@ -818,6 +814,7 @@
     const insertMenuTrigger = [...document.querySelectorAll(
       ".editra-menu-trigger",
     )].find((button) => button.textContent.trim() === "Insert");
+    insertMenuTrigger?.scrollIntoView({ block: "center" });
     insertMenuTrigger?.click();
     const linkMenuItem = document.querySelector(
       '.editra-menu-list:not([hidden]) [data-command="link"]',

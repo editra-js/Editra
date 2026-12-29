@@ -52,3 +52,13 @@ test("retains config-object compatibility", async () => {
     plugins: ["bold"],
   });
 });
+
+test("package subpaths load without a DOM or framework dependencies", async () => {
+  assert.equal(require("editra-js"), Editra);
+  assert.equal(typeof (await import("editra-js")).init, "function");
+  const adapters = await import("editra-js/adapters");
+  assert.equal(adapters.defineEditraElement(), undefined);
+  for (const method of ["createVueEditra", "createReactEditra", "AngularEditra", "mountEditra"]) {
+    assert.equal(typeof adapters[method], "function");
+  }
+});

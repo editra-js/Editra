@@ -124,6 +124,28 @@ insert placeholders and can be previewed with supplied values. Import accepts
 HTML and supported Word content. Export produces page-aware HTML, Word, and PDF
 representations; Markdown is available through the productivity plugin.
 
+### Document exchange and framework hosts
+
+Choose Export DOCX to create a native Word package. Export Word keeps the
+existing .doc flow. Review the [exchange limits](API_REFERENCE.md#document-exchange)
+before sending a template to another application. Use the
+[framework examples](../examples/frameworks.md) to mount an editor in React,
+Vue, Angular or a custom element with an optional named textarea.
+
+### Typed templates
+
+Open **Insert merge field**, enter a key such as `PatientName` and choose a
+field type. For a list, enter comma-separated choices. Legacy remains the
+default for existing templates. Select a typed token and reopen the dialog to update all occurrences of its key. Copy the selected token, move it with
+Alt+Shift and an arrow, or remove it with Delete or Backspace. Use rich paste
+to keep the metadata. Plain text stays literal.
+
+Use [the placeholder API](API_REFERENCE.md#typed-placeholders) to edit
+properties and preview or merge validated data, including fields in list items
+and table cells. Export while the read-only copy is displayed. Exit the view
+to continue editing the original template. Keep real patient or billing values
+out of saved templates and validate and authorize each merge on the server.
+
 ## Code view and paste
 
 Code View switches between syntax-highlighted source and WYSIWYG content.

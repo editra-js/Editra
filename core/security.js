@@ -220,11 +220,15 @@
       : String(value);
   }
 
-  /** Creates the per-editor TrustedHTML policy when the browser supports it. */
+  // Policy names are document-wide. Reuse only HTML conversion, never a
+  // different editor's script URL allowlist, when the CSP forbids duplicates.
+  const htmlPolicies = new Map();
   function createDefaultTrustedTypesPolicy(config) {
     if (!config.trustedTypes || !global.trustedTypes?.createPolicy) return null;
     try {
-      return global.trustedTypes.createPolicy(config.trustedTypesPolicyName, {
+      const name = config.trustedTypesPolicyName;
+      if (htmlPolicies.has(name)) return htmlPolicies.get(name);
+      const policy = global.trustedTypes.createPolicy(name, {
         createHTML(value, context) {
           if (context === TRUSTED_PARSE_CONTEXT) return String(value);
           return global.DOMPurify.sanitize(String(value), {
@@ -245,6 +249,8 @@
           return url.href;
         },
       });
+      htmlPolicies.set(name, Object.freeze({ createHTML: policy.createHTML.bind(policy) }));
+      return policy;
     } catch {
       return null;
     }
@@ -493,6 +499,10 @@
 
     /** DOMPurify hook that applies safe post-attribute normalization. */
     afterAttributeHook(node) {
+      // Restore only known atomic objects, never arbitrary editing permissions.
+      if (node.matches?.('div.editra-page-break,hr.editra-horizontal-line,span.editra-merge-field[data-field],span[data-editra-placeholder],header[data-editra-document-part="header"],footer[data-editra-document-part="footer"],.editra-media-frame')) {
+        node.setAttribute("contenteditable", "false");
+      }
       if (
         node.nodeName.toLowerCase() === "a" &&
         node.getAttribute("target") === "_blank"
@@ -545,8 +555,8 @@
     }
 
     /** Restores previously validated inline styles after safe DOM creation. */
-    restoreDeferredStyles(root) {
-      if (!this.config.regulated || !root) return root;
+    restoreDeferredStyles(root, structuredImport = false) {
+      if ((!this.config.regulated && !structuredImport) || !root) return root;
       const elements = [];
       if (root.nodeType === Node.ELEMENT_NODE && root.matches?.("[data-editra-deferred-style]")) {
         elements.push(root);
@@ -579,7 +589,7 @@
      * @param {object} [options] Output and reporting options.
      * @returns {string|TrustedHTML} Sanitized markup in the requested form.
      */
-    sanitize(value, { trusted = false, kind = "document" } = {}) {
+    sanitize(value, { trusted = false, kind = "document" } = {}, normalizeFragment) {
       const source = String(value ?? "");
       this.assertSize(source, kind);
       if (!this.config.enabled || !this.config.sanitize) return source;
@@ -605,6 +615,7 @@
       // Sanitizing until the serialized DOM stops changing protects against
       // browser mutation behavior that a single string-based pass can miss.
       let fragment = this.deferInlineStyles(sanitizeFragment(source));
+      normalizeFragment?.(fragment);
       let serialized = serializeFragment(fragment);
       let stable = false;
       for (let pass = 1; pass < MAX_SANITIZER_PASSES; pass += 1) {
@@ -625,27 +636,7 @@
         );
         throw new TypeError(`Editra rejected unstable ${kind} markup.`);
       }
-      // Use an explicit stack instead of recursion so hostile nesting cannot
-      // overflow the JavaScript call stack before the depth limit is enforced.
-      let nodes = 0;
-      let maximumDepth = 0;
-      const stack = [...fragment.childNodes].map((node) => [node, 1]);
-      while (stack.length) {
-        const [node, depth] = stack.pop();
-        nodes += 1;
-        maximumDepth = Math.max(maximumDepth, depth);
-        if (
-          nodes > this.config.maxNodes ||
-          maximumDepth > this.config.maxDepth
-        ) {
-          this.violation("dom-complexity", "Document DOM limits exceeded.", {
-            nodes,
-            maximumDepth,
-          });
-          throw new RangeError("Editra rejected a recursively complex document.");
-        }
-        node.childNodes?.forEach((child) => stack.push([child, depth + 1]));
-      }
+      this.assertDOM(fragment);
       if (!trusted) return serialized;
       const trustedResult = global.DOMPurify.sanitize(
         serialized,
@@ -660,6 +651,39 @@
         throw new TypeError(`Editra rejected unstable ${kind} markup.`);
       }
       return trustedResult;
+    }
+
+    assertDOM(fragment) {
+      // Use an explicit stack instead of recursion so hostile nesting cannot
+      // overflow the JavaScript call stack before the depth limit is enforced.
+      let nodes = 0;
+      let maximumDepth = 0;
+      const stack = [...fragment.childNodes].map((node) => [node, 1]);
+      while (stack.length) {
+        const [node, depth] = stack.pop();
+        const src = node.getAttribute?.("src");
+        if (src && /^data:[^,]*;base64,/i.test(src)) {
+          const encoded = src.slice(src.indexOf(",") + 1).replace(/\s|=+$/g, "");
+          if (Math.floor(encoded.length * 3 / 4) > this.config.maxMediaBytes) {
+            this.violation("size-limit", "Embedded media exceeds the byte limit.");
+            throw new RangeError("Embedded media exceeds the byte limit.");
+          }
+        }
+        nodes += 1;
+        maximumDepth = Math.max(maximumDepth, depth);
+        if (
+          nodes > this.config.maxNodes ||
+          maximumDepth > this.config.maxDepth
+        ) {
+          this.violation("dom-complexity", "Document DOM limits exceeded.", {
+            nodes,
+            maximumDepth,
+          });
+          throw new RangeError("Editra rejected a recursively complex document.");
+        }
+        node.childNodes?.forEach((child) => stack.push([child, depth + 1]));
+      }
+      return nodes;
     }
 
     /** Returns sanitized TrustedHTML when supported by the current browser. */

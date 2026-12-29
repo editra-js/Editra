@@ -45,7 +45,7 @@
       "compatibility": ">=1.0.0",
       "type": "community",
       "entry": "/community/spell-checker/index.html",
-      "integrity": "sha256-Lcf8a6e16qNniFbOvrgcJzPFJ8pmTjQaGYp1+j+aXv8=",
+      "integrity": "sha256-Ba+3knaEh5FHrT0s0bd8ulYCMO6Wz+WK2LYxQJW9Ekc=",
       "permissions": ["document.readText", "ui.notify"],
       "allowedCommands": [],
       "homepage": "../docs/PLUGIN_DEVELOPER_GUIDE.md",

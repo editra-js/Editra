@@ -9,21 +9,8 @@
   }
 
   function selectionRange(core, allowCollapsed = false) {
-    core.restoreSelection();
-    const selection = global.getSelection();
-    if (!selection?.rangeCount) return null;
-    const range = selection.getRangeAt(0);
-    if (!core.isRangeInside(range) || (!allowCollapsed && range.collapsed)) {
-      return null;
-    }
-    return range;
-  }
-
-  function commit(core) {
-    core.captureSelection();
-    core.recordHistory();
-    core.scheduleUpdate("formatting-change", () => core.emitChange());
-    return true;
+    const range = core.commandRange();
+    return range && (allowCollapsed || !range.collapsed) ? range : null;
   }
 
   function markTracked(core, node, detail) {
@@ -70,10 +57,11 @@
           block.style[property] = value;
           markTracked(core, block, detail);
         })
-        .then(() => commit(core));
+        .then(() => core.commitEdit());
     }
     const span = document.createElement("span");
     span.style[property] = value;
+    if (detail.startsWith("highlight:")) span.classList.add("editra-highlight");
     markTracked(core, span, detail);
     const contents = range.extractContents();
     // A nested old value has higher visual priority than a new outer wrapper.
@@ -81,13 +69,7 @@
     clearNestedProperty(contents, property);
     span.append(contents);
     range.insertNode(span);
-    const selected = document.createRange();
-    selected.selectNodeContents(span);
-    const selection = global.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(selected);
-    core.selection = selected.cloneRange();
-    return commit(core);
+    return core.commitEdit(true, { selectContents: span });
   }
 
   function promptValue(label, fallback) {
@@ -147,7 +129,7 @@
         styled.classList.remove("editra-highlight");
         if (!styled.getAttribute("style")?.trim()) styled.removeAttribute("style");
       });
-      return changed ? commit(core) : false;
+      return changed ? core.commitEdit() : false;
     }
     return wrapInlineStyle(
       core,
@@ -164,19 +146,12 @@
       "#fff176",
     );
     if (color === "transparent") return setBackgroundColor(core, color);
-    const result = wrapInlineStyle(
+    return wrapInlineStyle(
       core,
       "backgroundColor",
       color,
       `highlight:${color}`,
     );
-    const selection = global.getSelection();
-    const anchor =
-      selection?.rangeCount && selection.getRangeAt(0).commonAncestorContainer;
-    const element =
-      anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement;
-    element?.closest("span")?.classList.add("editra-highlight");
-    return result;
   }
 
   function toggleInlineElement(core, tagName, nativeCommand) {
@@ -195,30 +170,22 @@
       if (children.length) {
         range.setStartBefore(children[0]);
         range.setEndAfter(children.at(-1));
-        const selection = global.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        core.selection = range.cloneRange();
+        core.restoreSelection(range);
       } else if (parent) {
         range.selectNodeContents(parent);
         range.collapse(false);
       }
-      return commit(core);
+      return core.commitEdit();
     }
     if (range.collapsed) {
-      const result = core.execCommand(nativeCommand);
-      commit(core);
-      return result;
+      return core.execCommand(nativeCommand);
     }
     const wrapper = document.createElement(tagName);
     wrapper.append(range.extractContents());
     range.insertNode(wrapper);
     range.selectNodeContents(wrapper);
-    const selection = global.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-    core.selection = range.cloneRange();
-    return commit(core);
+    core.restoreSelection(range);
+    return core.commitEdit();
   }
 
   function strikethrough(core) {
@@ -242,28 +209,7 @@
         : range.startContainer.parentElement;
     const current = anchor?.closest("blockquote");
     core.editor.focus({ preventScroll: true });
-    const result = core.execCommand("formatBlock", current ? "p" : "blockquote");
-    commit(core);
-    return result;
-  }
-
-  function setHeading(core, value) {
-    const requested = String(
-      value || promptValue("Heading level (H1–H6 or P):", "h2"),
-    ).toLowerCase();
-    const tag = /^(?:h[1-6]|p)$/.test(requested) ? requested : "p";
-    core.restoreSelection();
-    core.editor.focus({ preventScroll: true });
-    const result = core.execCommand("formatBlock", tag);
-    const range = selectionRange(core, true);
-    const block =
-      (range?.startContainer.nodeType === Node.ELEMENT_NODE
-        ? range.startContainer
-        : range?.startContainer.parentElement
-      )?.closest(BLOCKS);
-    if (block) markTracked(core, block, `heading:${tag}`);
-    commit(core);
-    return result;
+    return core.execCommand("formatBlock", current ? "p" : "blockquote");
   }
 
   function selectedBlocks(core) {
@@ -274,7 +220,7 @@
         ? range.commonAncestorContainer
         : range.commonAncestorContainer.parentElement;
     const nearest =
-      common === core.editor ? null : common?.closest(BLOCKS);
+      common === core.editor ? null : core.containingBlock(range, BLOCKS);
     const candidates = nearest
       ? [nearest]
       : [...(common?.querySelectorAll(BLOCKS) ?? [])];
@@ -303,15 +249,15 @@
         right: "justifyRight",
         justify: "justifyFull",
       };
-      core.restoreSelection();
-      core.execCommand(commands[alignment]);
+      if (!core.commandRange()) return false;
+      return core.execCommand(commands[alignment]);
     } else {
       await batchBlocks(blocks, (block) => {
         block.style.textAlign = alignment;
         markTracked(core, block, `alignment:${alignment}`);
       });
     }
-    return commit(core);
+    return core.commitEdit();
   }
 
   async function setLineHeight(core, value) {
@@ -327,7 +273,7 @@
       block.style.lineHeight = requested;
       markTracked(core, block, `line-height:${requested}`);
     });
-    return commit(core);
+    return core.commitEdit();
   }
 
   async function formattingStressTest(core, options = {}) {

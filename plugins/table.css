@@ -12,6 +12,11 @@
   vertical-align: top;
 }
 
+.editra-editor[contenteditable="true"] tr[data-editra-repeat-row] {
+  outline: 2px dashed var(--editra-accent, #2864dc);
+  outline-offset: -2px;
+}
+
 /* Compact table UI. These portals are outside the editable document. */
 .editra-table-picker,
 .editra-table-balloon {
@@ -134,4 +139,9 @@
 }
 @media print {
   .editra-table-picker, .editra-table-balloon { display: none !important; }
+}
+
+.editra-editor ::highlight(editra-cells) {
+  background-color: #bfdcff;
+  color: #132d54;
 }
