@@ -13,6 +13,7 @@ for (const [theme, host] of [["word", "div"], ["classic", "textarea"]]) {
     await expect(page.locator(".editra-theme-" + theme + " .editra-editor")).toBeVisible();
     const result = await page.evaluate(async () => {
       const core = globalThis.demoEditor;
+      await core.ensurePlugin("table");
       const frame = () => new Promise(requestAnimationFrame);
       core.setCode(
         '<h2 lang="en" dir="ltr">Title</h2><p><strong>A</strong><a href="/help">link</a>' +
@@ -75,7 +76,10 @@ test("paste filters callbacks and their replacements, then restores media", asyn
       seen = html;
       return html + '<unknown>keep</unknown><img bogus="1" alt="pic" src="/assets/icons/bold.svg" onerror="bad()">';
     };
-    core.editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData });
+    // Firefox creates an empty transfer for synthetic clipboard events.
+    if (event.clipboardData !== clipboardData) Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+    core.editor.dispatchEvent(event);
     await new Promise(requestAnimationFrame);
     return { seen, saved: core.getCode(), media: !!core.editor.querySelector(".editra-media-frame img") };
   });

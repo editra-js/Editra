@@ -167,6 +167,8 @@ export interface EditraCommandDetail {
 
 /** Current toolbar, history, selection, and page-layout state. */
 export interface EditraState {
+  /** Present while a read-only placeholder or generated view is mounted. */
+  placeholderMode?: "preview" | "merged";
   /** Whether an earlier history snapshot can be restored. */
   canUndo: boolean;
   /** Whether a newer history snapshot can be restored. */
@@ -281,6 +283,26 @@ export interface EditraMediaData {
   videos: EditraMediaRecord[];
 }
 
+export type EditraFieldScalar = string | number | boolean;
+export type EditraFieldValue = EditraFieldScalar | readonly EditraFieldScalar[];
+export type EditraFieldValues = Record<string, EditraFieldValue>;
+export interface EditraPlaceholder {
+  key: string;
+  label?: string;
+  type?: "text" | "number" | "currency" | "date" | "email" | "phone" | "boolean" | "list";
+  required?: boolean;
+  defaultValue?: EditraFieldValue;
+  format?: string;
+  readOnly?: boolean;
+  repeatable?: boolean;
+  allowedValues?: readonly string[];
+  hint?: string;
+  fallback?: EditraFieldValue;
+  hidden?: boolean;
+  generated?: boolean;
+  sensitive?: boolean;
+}
+
 /** Public API of an editor running directly in the current document. */
 export interface EditraInstance {
   /** Contenteditable element owned by this instance. */
@@ -291,6 +313,38 @@ export interface EditraInstance {
   readonly destroyed: boolean;
   /** Returns sanitized HTML without temporary editor controls. */
   getCode(): string;
+  insertPlaceholder(options: EditraPlaceholder): boolean;
+  editPlaceholder(key: string, patch: Partial<EditraPlaceholder>): boolean;
+  getPlaceholders(): EditraPlaceholder[];
+  setPlaceholderValue(key: string, value: EditraFieldValue): boolean;
+  setPlaceholderValues(values: EditraFieldValues): boolean;
+  validatePlaceholders(values?: EditraFieldValues): { valid: boolean; errors: string[] };
+  previewPlaceholders(values?: EditraFieldValues): boolean;
+  mergePlaceholders(values?: EditraFieldValues): boolean;
+  /**
+   * Generate up to 100 ordered results without changing the source or downloading files.
+   * HTML defaults to fragments. Set paginated for full HTML or request DOCX blobs.
+   * Inspect batch errors first, then each result, including when batch.valid is false.
+   */
+  renderTemplateBatch(records: ReadonlyArray<Parameters<EditraInstance["renderTemplate"]>[0]>,
+    options?: { format?: "html" | "docx"; paginated?: boolean }): Promise<{
+      valid: boolean;
+      errors: Array<{ code: string; path: string }>;
+      results: Array<
+        { valid: false; errors: Array<{ code: string; path: string }> } |
+        { valid: true; format: "html"; html: string; pageCount?: number; errors: [] } |
+        { valid: true; format: "docx"; blob: Blob; warnings: string[]; pageCount: number; errors: [] }
+      >;
+    }>;
+  /** Render a sanitized fragment. rows must contain only the marked section's nonempty array. */
+  renderTemplate(data: { fields: EditraFieldValues; rows: Record<string, Array<Record<string, unknown>>> }):
+    { valid: true; html: string; errors: [] } |
+    { valid: false; errors: Array<{ code: string; path: string }> };
+  /** Mount the generated document for review and export. Only true indicates success. */
+  previewRenderedTemplate(data: { fields: EditraFieldValues; rows: Record<string, Array<Record<string, unknown>>> }):
+    boolean | { valid: false; errors: Array<{ code: string; path: string }> };
+  /** Restore the source template after preview or merge. Returns false if no view is open. */
+  exitPreviewMode(): boolean;
   /** Alias of `getCode()`. */
   getHTML(): string;
   /** Returns the document as plain text. */
@@ -314,6 +368,8 @@ export interface EditraInstance {
   /** Performs an origin-checked request using the active security policy. */
   secureRequest(url: string | URL, options?: RequestInit): Promise<Response>;
   /** Executes a registered editor or plugin command. */
+  executeCommand(name: "exportDOCX", options?: { fileName?: string; download?: boolean }):
+    Promise<{ format: "docx"; blob: Blob; warnings: string[]; pageCount: number } | false> | false;
   executeCommand<T = unknown>(name: string, ...args: unknown[]): T | Promise<T> | false;
   /** Registers a host command and returns an unregister function. */
   registerCommand(
@@ -365,6 +421,12 @@ export interface IsolatedEditraInstance {
   setJSON(documentModel: unknown): Promise<unknown>;
   setCode(html: string): Promise<unknown>;
   setHTML(html: string): Promise<unknown>;
+  /** Request a read-only generated view inside the isolated frame. */
+  previewRenderedTemplate(data: Parameters<EditraInstance["previewRenderedTemplate"]>[0]):
+    Promise<ReturnType<EditraInstance["previewRenderedTemplate"]>>;
+  /** Use a one-record batch for a fragment or DOCX blob across the bounded iframe bridge. */
+  renderTemplateBatch: EditraInstance["renderTemplateBatch"];
+  exitPreviewMode(): Promise<boolean>;
   /** Executes a command inside the isolated editor. */
   executeCommand<T = unknown>(name: string, ...args: unknown[]): Promise<T>;
   /** Requests focus inside the isolated editor. */

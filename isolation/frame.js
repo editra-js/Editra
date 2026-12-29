@@ -18,6 +18,7 @@
     "setJSON",
     "focus",
     "executeCommand",
+    "renderTemplateBatch",
     "destroy",
   ]);
   const parameters = new URLSearchParams(global.location.hash.slice(1));
@@ -38,7 +39,12 @@
   /** Returns the serialized byte size used to enforce channel limits. */
   function bytes(value) {
     try {
-      return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+      let binary = 0;
+      const text = JSON.stringify(value, (_, item) => {
+        if (item instanceof Blob) binary += item.size;
+        return item;
+      });
+      return new TextEncoder().encode(text).byteLength + binary;
     } catch {
       return Number.POSITIVE_INFINITY;
     }
@@ -94,20 +100,35 @@
 
   /** Executes one allowlisted proxy operation and returns its cloneable result. */
   async function execute(message) {
-    const requestId = String(message.requestId || "").slice(0, 240);
-    const operation = String(message.operation || "");
-    if (!requestId || !OPERATIONS.has(operation) || !Array.isArray(message.args)) {
+    const { requestId, operation, args } = message;
+    if (typeof requestId !== "string" || !requestId.startsWith(channel + ":") ||
+        !/^[1-9]\d{0,15}$/.test(requestId.slice(channel.length + 1)) ||
+        !OPERATIONS.has(operation) || !Array.isArray(args) ||
+        (operation === "executeCommand" && (typeof args[0] !== "string" || !args[0])) ||
+        (operation === "renderTemplateBatch" && (args.length < 1 || args.length > 2)) ||
+        (operation === "setCode" && (args.length !== 1 || typeof args[0] !== "string"))) {
       throw new TypeError("Invalid isolated editor request.");
     }
     if (!editor) throw new Error("Isolated editor is not initialized.");
     let result;
     if (operation === "getCode") result = editor.getCode();
+    else if (operation === "renderTemplateBatch") {
+      result = await editor.renderTemplateBatch(message.args[0], message.args[1]);
+      // Structured cloning preserves DOCX blobs. send() counts their binary bytes.
+      return send({ type: "response", requestId, result });
+    }
     else if (operation === "getText") result = editor.getText();
     else if (operation === "getState") result = editor.lastEmittedState || {};
     else if (operation === "getJSON") result = editor.getJSON();
     else if (operation === "validateJSON") result = editor.validateJSON(message.args[0]);
     else if (operation === "setCode") {
-      editor.setCode(String(message.args[0] ?? ""));
+      const html = String(message.args[0] ?? "");
+      // Hydrate the table before the host can snapshot a repeated template.
+      editor.setCode(html);
+      if (/data-editra-repeat-row/i.test(html)) {
+        await new Promise(resolve => editor.scheduleUpdate(Symbol("template-ready"), resolve));
+        await editor.pluginLoads.get("table");
+      }
       result = true;
     } else if (operation === "setJSON") {
       editor.setJSON(message.args[0]);
@@ -146,8 +167,8 @@
       } else {
         send({
           type: "response",
-          requestId: String(event.data.requestId || "").slice(0, 240),
-          error: String(error?.message || error),
+          requestId: typeof event.data.requestId === "string" ? event.data.requestId.slice(0, 240) : "",
+          error: error instanceof RangeError ? "Isolated request exceeds resource limits." : "Invalid or failed isolated editor request.",
         });
       }
     }

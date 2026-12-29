@@ -1,0 +1,70 @@
+{
+    "date":  "2026-12-25",
+    "browser":  "Chrome 159.0.8154.113",
+    "platform":  "Windows",
+    "timingUnit":  "ms",
+    "measurements":  [
+                         {
+                             "timings":  {
+                                             "init":  36,
+                                             "render":  77,
+                                             "input":  37,
+                                             "paste":  50,
+                                             "undo":  51,
+                                             "redo":  51,
+                                             "table":  113,
+                                             "export":  49
+                                         },
+                             "blocks":  1000,
+                             "pasted":  true,
+                             "undo":  true,
+                             "redo":  true,
+                             "history":  {
+                                             "entries":  4,
+                                             "bytes":  257400
+                                         },
+                             "burst":  {
+                                           "changes":  1,
+                                           "layouts":  1,
+                                           "synced":  true
+                                       },
+                             "rows":  200,
+                             "pages":  9,
+                             "revoked":  true,
+                             "delayed":  0,
+                             "clean":  true,
+                             "reinitialized":  true
+                         },
+                         {
+                             "timings":  {
+                                             "init":  29,
+                                             "render":  1140,
+                                             "input":  733,
+                                             "paste":  651,
+                                             "undo":  949,
+                                             "redo":  948,
+                                             "table":  126,
+                                             "export":  66
+                                         },
+                             "blocks":  10000,
+                             "pasted":  true,
+                             "undo":  true,
+                             "redo":  true,
+                             "history":  {
+                                             "entries":  4,
+                                             "bytes":  2633400
+                                         },
+                             "burst":  {
+                                           "changes":  1,
+                                           "layouts":  1,
+                                           "synced":  true
+                                       },
+                             "rows":  200,
+                             "pages":  9,
+                             "revoked":  true,
+                             "delayed":  0,
+                             "clean":  true,
+                             "reinitialized":  true
+                         }
+                     ]
+}

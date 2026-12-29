@@ -147,7 +147,10 @@ test("delayed paste cannot replace a different selection after removal", async (
     core.options.onPaste = () => new Promise((resolve) => { finish = resolve; });
     const clipboardData = new DataTransfer();
     clipboardData.setData("text/html", "<b>late</b>");
-    core.editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData });
+    // Firefox creates an empty transfer for synthetic clipboard events.
+    if (event.clipboardData !== clipboardData) Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+    core.editor.dispatchEvent(event);
     first.remove();
     choose(core.editor.lastChild.firstChild, 0, 9);
     finish("<b>late</b>");

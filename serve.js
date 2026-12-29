@@ -6,9 +6,13 @@ const path = require("node:path");
 
 const root = __dirname;
 const port = Number(process.env.EDITRA_PORT) || 8080;
+const examples = new Map(["localhost", "127.0.0.1"].map(host => [
+  host + ":" + port, require("./tools/community-example")("http://" + host + ":" + port),
+]));
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".png": "image/png",
@@ -39,6 +43,10 @@ const server = http.createServer((request, response) => {
     return;
   }
 
+  if (pathname === "/tests/security/redirect-entry") {
+    response.writeHead(302, { Location: "/community/spell-checker/index.html" }).end();
+    return;
+  }
   const relativePath = pathname === "/" ? "index.html" : pathname.slice(1);
   const filePath = path.resolve(root, relativePath);
   if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`)) {
@@ -70,6 +78,10 @@ const server = http.createServer((request, response) => {
             ? isolatedFrameCsp
             : standardCsp,
     };
+    // SRI in the opaque sandbox needs anonymous CORS for these public assets.
+    if (["/community/spell-checker/plugin.js", "/community/spell-checker/plugin.css"].includes(pathname)) {
+      headers["Access-Control-Allow-Origin"] = "*";
+    }
     if (pathname !== "/isolation/frame.html") {
       headers["X-Frame-Options"] = "SAMEORIGIN";
     }
@@ -78,6 +90,24 @@ const server = http.createServer((request, response) => {
         "max-age=31536000; includeSubDomains";
     }
 
+    const sample = examples.get(request.headers.host);
+    // WebKit also checks the inherited policy with an opaque srcdoc origin.
+    // Spell out only the two paths already covered by this host's 'self'.
+    if (sample && pathname.endsWith(".html") && headers["Content-Security-Policy"] === standardCsp) {
+      const base = "http://" + request.headers.host + "/community/spell-checker/plugin.";
+      headers["Content-Security-Policy"] = standardCsp
+        .replace("script-src 'self'", "script-src 'self' " + base + "js")
+        .replace("style-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline' " + base + "css");
+    }
+    if (sample && pathname === "/community/spell-checker/index.html") {
+      headers["Content-Security-Policy"] = sample.policy + "; frame-ancestors 'self'";
+      response.writeHead(200, headers).end(sample.entry);
+      return;
+    }
+    if (sample && pathname === "/plugins/registry.json") {
+      response.writeHead(200, headers).end(sample.registry);
+      return;
+    }
     response.writeHead(200, headers);
     fs.createReadStream(filePath).pipe(response);
   });

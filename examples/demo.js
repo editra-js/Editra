@@ -240,10 +240,11 @@
     },
     export: {
       title: "Export",
-      description: "Generate fixed-page HTML, Word-compatible HTML, PDF print output, or Markdown.",
+      description: "Generate fixed-page HTML, Word-compatible HTML, DOCX, PDF print output, or Markdown.",
       actions: [
         ["Save HTML", "exportHTML"],
         ["Export Word", "exportWord"],
+        ["Export DOCX", "exportDOCX"],
         ["Export PDF", "exportPDF"],
         ["Export Markdown", "exportMarkdown"],
       ],

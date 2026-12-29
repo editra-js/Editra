@@ -57,9 +57,10 @@ if (!/^\d{4}-\d{2}-\d{2}$/.test(releaseDate || "")) {
 const requiredFiles = [
   "404.html",
   "README.md",
-  "LICENSE.md",
+  "LICENSE",
   "RELEASE_NOTES.md",
   "CONTRIBUTING.md",
+  "SECURITY.md",
   "docs/USER_GUIDE.md",
   "docs/API_REFERENCE.md",
   "docs/HELP.md",
@@ -128,6 +129,7 @@ if (indexHTML.includes("\ufffd")) {
 }
 
 const examples = [
+  "document-templates",
   "full", "hidden-menu", "custom-tools", "sized-editor", "media",
   "multipage", "header-footer", "page-sizes", "custom-print", "tables",
   "shortcuts", "minimal", "word-theme", "classic-theme", "help", "about", "bold",
@@ -192,7 +194,9 @@ function validateLocalReference(owner, reference) {
     return;
   }
 
-  const target = path.resolve(path.dirname(owner), decodedReference);
+  const target = decodedReference.startsWith("/")
+    ? path.resolve(root, "." + decodedReference)
+    : path.resolve(path.dirname(owner), decodedReference);
   if (!fs.existsSync(target)) {
     errors.push(`${relative(owner)} links to missing file: ${reference}`);
   }
@@ -278,9 +282,9 @@ examples.forEach((name) => {
     errors.push(`USER_GUIDE.md does not link examples/${name}.html`);
   }
 });
-const license = fs.readFileSync(path.join(root, "LICENSE.md"), "utf8");
+const license = fs.readFileSync(path.join(root, "LICENSE"), "utf8");
 if (!license.includes("Permission is hereby granted, free of charge")) {
-  errors.push("LICENSE.md does not contain the MIT grant");
+  errors.push("LICENSE does not contain the MIT grant");
 }
 const core = fs.readFileSync(path.join(root, "core/editor.js"), "utf8");
 if (!core.includes(`EditraCore.VERSION = "${version}"`)) {
@@ -289,6 +293,12 @@ if (!core.includes(`EditraCore.VERSION = "${version}"`)) {
 const packageMetadata = JSON.parse(
   fs.readFileSync(path.join(root, "package.json"), "utf8"),
 );
+if (fs.existsSync(path.join(root, "LICENSE.md"))) {
+  errors.push("Keep the MIT grant in LICENSE only to avoid duplicate GitHub license tabs");
+}
+for (const file of ["LICENSE", "CONTRIBUTING.md", "SECURITY.md"]) {
+  if (!packageMetadata.files.includes(file)) errors.push(`Package is missing ${file}`);
+}
 if (packageMetadata.version !== packageVersion) {
   errors.push("package.json version does not match package_version");
 }
@@ -305,8 +315,8 @@ for (const documentation of [
   ["README.md", fs.readFileSync(path.join(root, "README.md"), "utf8")],
   ["docs/USER_GUIDE.md", guide],
 ]) {
-  if (!documentation[1].includes(`Editra@v${version}`)) {
-    errors.push(`${documentation[0]} GitHub CDN version does not match version.prop`);
+  if (!documentation[1].includes(`editra-js@${packageVersion}`)) {
+    errors.push(`${documentation[0]} npm version does not match version.prop`);
   }
 }
 if (packageMetadata.main !== "index.js") {

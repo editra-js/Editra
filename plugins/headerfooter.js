@@ -267,6 +267,7 @@
       }
     };
     const handleOutside = (event) => {
+      if (core.toolbar?.popup?.panel === dialog) return;
       if (!dialog.contains(event.target)) close();
     };
     dialog.querySelector("[data-editra-cancel]").addEventListener("click", () => close());

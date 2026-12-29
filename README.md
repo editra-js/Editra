@@ -1,186 +1,119 @@
 # Editra
 
-A modular, Word-like WYSIWYG editor for teams that need precise documents,
-rich media, page-aware layout, and a clean JavaScript API—without framework
-lock-in.
+**Editra is a JavaScript rich-text editor for web applications.** Embed it in a
+form or document workspace, choose the tools your users need, and read the
+edited HTML through the same API in both themes.
 
-![npm version](https://img.shields.io/npm/v/editra-js?cacheSeconds=3600)
-![npm downloads](https://img.shields.io/npm/dt/editra-js?cacheSeconds=3600)
-![npm downloads per week](https://img.shields.io/npm/dw/editra-js?cacheSeconds=3600)
-![npm downloads per month](https://img.shields.io/npm/dm/editra-js?cacheSeconds=3600)
-![GitHub release](https://img.shields.io/github/v/release/editra-js/Editra?sort=semver&cacheSeconds=3600)
-![Chromium](https://img.shields.io/badge/chromium-151.0-blue?cacheSeconds=3600)
-![Firefox](https://img.shields.io/badge/firefox-153.0-orange?cacheSeconds=3600)
-![WebKit](https://img.shields.io/badge/webkit-26.5-green?cacheSeconds=3600)
-[![Join Discord](https://img.shields.io/badge/discord-join-blueviolet?cacheSeconds=3600)](https://discord.gg/YOUR_INVITE_CODE)
+[Live demo](https://www.editra.in/demo.html) · [Examples](https://www.editra.in/samples.html) · [User guide](docs/USER_GUIDE.md) · [API reference](docs/API_REFERENCE.md) · [npm](https://www.npmjs.com/package/editra-js) · [MIT license](LICENSE)
 
+## Choose an editing experience
 
-Editra is an open-source WYSIWYG editor for the web, offering Word-style text editing, pagination control, tables, media embedding, and export to PDF/Word/HTML. Available via npm or CDN, it delivers enterprise-grade features with a clean, developer-friendly API.
+| Use case | Configuration |
+| --- | --- |
+| Reports, proposals and letters | Choose **Word** for page sizes, margins, a ruler, headers and footers. |
+| Forms and messages | Choose **Classic** for continuous editing. A `textarea` stays synchronized for form submission. |
+| A focused editing toolbar | Select plugins and commands for the task. See [modular loading](examples/modular-loading.html). |
+| Document exchange | Import supported DOCX and HTML content. Export HTML or DOCX, or use browser print to save a PDF. |
 
-Editra is a modular WYSIWYG document editor built with pure HTML, CSS, and JavaScript. Version 1.0.1 is licensed under the MIT License.
-Package version: 1.0.1
+Print layout varies by browser. Word may repaginate exported DOCX files.
 
 ## Quick start
 
-Serve the project over HTTP:
+Install the [npm package](https://www.npmjs.com/package/editra-js).
 
-```powershell
-.\start-editra.cmd
+```sh
+npm install --save-exact editra-js@1.0.1
 ```
 
-Then open `http://localhost:8080/examples/full.html`.
+Copy the contents of `node_modules/editra-js/` into a public directory served
+at `/vendor/editra/` on your application's origin. Keep the folder structure
+intact so the loader can find the core, themes and plugins.
 
-Minimal integration:
+Save the following as `index.html` in the web root and serve it over HTTP.
 
 ```html
-<div id="editra-editor"></div>
-<link rel="stylesheet" href="./themes/word.css">
-<script src="./core/editor.js"></script>
-<script>
-  Editra.init({
-    selector: "#editra-editor",
-    theme: "Word"
-  });
-</script>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Editra example</title>
+    <link rel="stylesheet" href="/vendor/editra/themes/word.css">
+  </head>
+  <body>
+    <div id="editor"><p>Start writing here.</p></div>
+    <script src="/vendor/editra/dist/editra.js"></script>
+    <script>
+      Editra.init({
+        selector: "#editor",
+        baseUrl: "/vendor/editra/",
+        theme: "Word"
+      }).catch(console.error);
+    </script>
+  </body>
+</html>
 ```
 
-Do not open the examples with `file://`; browsers block dynamically loaded plugin files for security reasons.
+For a continuous editor, switch to `theme: "Classic"` and
+`themes/classic.css`. To integrate with a form, use a named `textarea` with
+the same ID in place of the `div`. See the [feedback form](examples/feedback-form.html).
 
-### Package integration
+### JavaScript modules
 
-```bash
-npm install editra-js
-```
+The package includes ES module and CommonJS entry points and TypeScript
+declarations. In a browser bundle, keep the host element, stylesheet and
+public assets from the quick start. Replace the two script tags with your
+application entry point.
 
 ```js
 import Editra from "editra-js";
-import "editra-js/themes/word.css";
 
-await Editra.init({
-  selector: "#editra-editor",
+const editor = await Editra.init({
+  selector: "#editor",
+  baseUrl: "/vendor/editra/",
   theme: "Word"
 });
+
+const html = editor.getCode();
 ```
 
-The package is published as `editra-js`. A local release archive can be verified with `npm run pack:check`.
+Call `editor.destroy()` when removing the view. See [initialization and options](docs/API_REFERENCE.md)
+and the [plugin developer guide](docs/PLUGIN_DEVELOPER_GUIDE.md).
 
-Editra remains a pure JavaScript library. The npm package also includes
-TypeScript declarations, so JavaScript and TypeScript projects receive
-IntelliSense for configuration, callbacks, commands, and editor methods without
-adding TypeScript to the browser runtime.
+## Run the examples locally
 
-### CDN integration
+From a repository checkout, run `node serve.js` and open
+[the full editor](http://127.0.0.1:8080/examples/full.html). The examples
+load scripts dynamically and require an HTTP server.
 
-Currently published through the GitHub-backed jsDelivr endpoint:
+- **Word** — [Div editor](examples/word-div-modular.html) and [textarea form](examples/word-textarea-modular.html) with modular loading.
+- **Classic** — [Continuous editing](examples/classic-theme.html) and [single-bundle textarea](examples/classic-textarea-single.html).
 
-```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/editra-js/Editra@v1.0.1/themes/word.css">
-<script src="https://cdn.jsdelivr.net/gh/editra-js/Editra@v1.0.1/dist/editra.js"></script>
-<script>
-  Editra.init({ selector: "#editra-editor", theme: "Word" });
-</script>
-```
+### Document templates (prototype)
 
-The npm-backed URLs, available after npm publication, are:
+Try the [document template prototype](examples/document-templates.html) with a sample invoice or report.
+Preview one record or generate separate HTML and DOCX files. See the
+[template API and limits](docs/API_REFERENCE.md#repeated-row-templates).
 
-```html
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/editra-js/themes/word.css">
-<script src="https://cdn.jsdelivr.net/npm/editra-js/dist/editra.min.js"></script>
-<script>
-  Editra.init({ selector: "#editra-editor", theme: "Word" });
-</script>
-```
+The prototype uses one repeatable table row and preserves the editable
+template. Use the source checkout for this example. Features on a development
+branch may differ from the published package.
 
-unpkg alternative:
+## Project resources
 
-```html
-<script src="https://unpkg.com/editra-js/dist/editra.min.js"></script>
-```
+- **Using Editra** — [Feature guide](docs/FEATURE_GUIDE.md), [Help and FAQ](docs/HELP.md), [About](docs/ABOUT.md)
+- **Extending Editra** — [Document schema](docs/EDITRA-DOCUMENT-SCHEMA.json), [Plugin registry](docs/PLUGIN_REGISTRY_SPEC.md), [Plugin marketplace](docs/PLUGIN_MARKETPLACE.md)
+- **Deploying Editra** — [Security guide](docs/SECURITY.md), [Compliance](docs/COMPLIANCE.md), [Performance](docs/PERFORMANCE.md)
+- **Following development** — [Release notes](RELEASE_NOTES.md), [Roadmap](docs/ROADMAP.md)
 
-These npm CDN paths become valid after `editra-js` is published to the npm registry.
+## Contributing and security
 
-The project website is [editra.in](https://editra.in). The planned first-party
-CDN will use versioned URLs under `https://cdn.editra.in`; see the
-[CDN migration guide](docs/CDN_MIGRATION.md) for DNS, deployment, caching, and
-rollout details.
-
-Use `theme: "Classic"` for a continuous editor layout without automatic
-pages, and use `themes/classic.css` as its named stylesheet entry point. Both
-`<div id="editra-editor"></div>` and
-`<textarea id="editra-editor"></textarea>` are supported; textarea content is
-used as the initial HTML and its value stays synchronized for form submission.
-
-See the [feedback form](examples/feedback-form.html) for localStorage persistence, live HTML/plain-text output, and end-user form integration.
-Theme examples are available for the [Word layout](examples/word-theme.html)
-and the [Classic textarea layout](examples/classic-theme.html). Dedicated
-textarea examples cover [Word with modular loading](examples/word-textarea-modular.html)
-and [Classic with the single-bundle entry](examples/classic-textarea-single.html).
-
-### Plugin loading
-
-The existing entry remains available for simple integrations. For modular
-delivery, load the core assets and declare the only plugins that may load:
-
-```html
-<link rel="stylesheet" href="./dist/editra-core.css">
-<div id="editor"></div>
-<script src="./dist/editra-core.js"></script>
-<script>
-  Editra.init({
-    selector: "#editor",
-    theme: "Word",
-    plugins: ["formatting", "table", "image"]
-  });
-</script>
-```
-
-See the canonical [Word modular div example](examples/word-div-modular.html),
-[modular loading example](examples/modular-loading.html),
-[plugin marketplace](examples/plugin-marketplace.html), and
-[plugin developer guide](docs/PLUGIN_DEVELOPER_GUIDE.md).
-
-## Project layout
-
-- `core/` — runtime and initialization engine.
-- `plugins/` — independently loaded editor features.
-- `ui/` — toolbar, menu, icons, and Word UI layer.
-- `themes/` — public theme entry points.
-- `src/` — distribution metadata and source manifest.
-- `docs/` — user, API, help, governance, and roadmap documentation.
-- `examples/` — runnable feature demonstrations.
-- `tests/automation/` — release and regression checks.
-
-## Documentation
-
-- [User guide](docs/USER_GUIDE.md)
-- [Feature guide](docs/FEATURE_GUIDE.md)
-- [API reference](docs/API_REFERENCE.md)
-- [Help and FAQ](docs/HELP.md)
-- [About Editra](docs/ABOUT.md)
-- [Contribution guide](docs/CONTRIBUTING.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Enterprise security](docs/SECURITY.md)
-- [Structured document schema](docs/EDITRA-DOCUMENT-SCHEMA.json)
-- [Vulnerability reporting](SECURITY.md)
-- [Standards and compliance](docs/COMPLIANCE.md)
-- [Performance benchmarks](docs/PERFORMANCE.md)
-- [Plugin developer guide](docs/PLUGIN_DEVELOPER_GUIDE.md)
-- [Plugin registry specification](docs/PLUGIN_REGISTRY_SPEC.md)
-- [Plugin marketplace](docs/PLUGIN_MARKETPLACE.md)
-- [Release notes](RELEASE_NOTES.md)
-
-## Testing
-
-```powershell
-npm test
-npm run security:audit
-npm run security:integrity:check
-npm run security:sbom:check
-npm run security:assurance
-npm run test:cross-browser
-npm run pack:check
-```
+Read the [community guidelines](CODE_OF_CONDUCT.md) and see
+[Contributing](CONTRIBUTING.md) for local setup, testing and pull requests.
+Use [GitHub Issues](https://github.com/editra-js/Editra/issues) for ordinary bugs
+and feature requests. Report suspected vulnerabilities privately using the
+[security policy](SECURITY.md).
 
 ## License
 
-[MIT License](LICENSE.md)
+Editra is available under the [MIT License](LICENSE).
+Bundled third-party software has [separate notices](vendor/THIRD_PARTY_LICENSES.md).

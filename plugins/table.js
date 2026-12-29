@@ -17,7 +17,7 @@
   function getTable(value) {
     if (value instanceof HTMLTableElement) return value;
     if (value instanceof HTMLTableCellElement) return value.closest("table");
-    return value?.table ?? value?.cell?.closest("table") ?? null;
+    return value?.table ?? value?.cell?.closest?.("table") ?? null;
   }
 
   /** Resolves the active table cell from options or the current selection. */
@@ -27,25 +27,64 @@
       : options.cell ?? null;
   }
 
-  /** Returns a cell's first visual column after accounting for column spans. */
-  function visualColumnIndex(cell) {
-    return [...cell.parentElement.cells]
-      .slice(0, cell.cellIndex)
-      .reduce((index, item) => index + Math.max(1, item.colSpan), 0);
+  // Index each occupied slot once, including cells originating in earlier rows.
+  // Reject ambiguous or oversized grids before applying any structural edit.
+  function tableGrid(table) {
+    const rows = [...table.rows];
+    const slots = rows.map(() => []);
+    const starts = new Map();
+    let size = 0;
+    for (const [y, row] of rows.entries()) {
+      let x = 0;
+      for (const cell of row.cells) {
+        while (slots[y][x]) x++;
+        const bottom = y + cell.rowSpan;
+        size += cell.colSpan * cell.rowSpan;
+        if (x + cell.colSpan > 1000 || !cell.rowSpan || size > 100000 || rows[bottom - 1]?.parentElement !== row.parentElement) return null;
+        starts.set(cell, x);
+        for (let i = y; i < bottom; i++) {
+          for (let j = x; j < x + cell.colSpan; j++) {
+            if (slots[i][j]) return null;
+            slots[i][j] = cell;
+          }
+        }
+        x += cell.colSpan;
+      }
+    }
+    const width = slots[0]?.length;
+    if (!width || slots.some(line => line.length !== width || line.includes(undefined))) return null;
+    return { slots, starts, width };
   }
 
-  /** Returns the greatest visual column count across all table rows. */
+  function tableCells(table) {
+    return [...table.rows].flatMap(row => [...row.cells]);
+  }
+
+  function scopedCells(cell, scope) {
+    if (scope === "cell") return [cell];
+    const grid = tableGrid(getTable(cell));
+    if (!grid) return [];
+    const column = grid.starts.get(cell);
+    const cells = scope === "row" ? grid.slots[cell.parentElement.rowIndex]
+      : scope === "column" ? grid.slots.map(line => line[column]) : [];
+    return [...new Set(cells)];
+  }
+
+  function blankCell(row, before = null, source = null) {
+    const header = row.parentElement.matches("thead") || source?.matches("th");
+    const cell = document.createElement(header ? "th" : "td");
+    if (header) cell.scope = source?.scope || "col";
+    if (source) cell.style.cssText = source.style.cssText;
+    cell.append(document.createElement("br"));
+    row.insertBefore(cell, before);
+    return cell;
+  }
+
+  // Never generate unbounded resize controls from hostile span attributes.
   function visualColumnCount(table) {
-    return Math.max(
-      table.querySelector(":scope > colgroup")?.children.length ?? 0,
-      ...[...table.rows].map((row) =>
-        [...row.cells].reduce(
-          (count, cell) => count + Math.max(1, cell.colSpan),
-          0,
-        ),
-      ),
-      1,
-    );
+    const grid = tableGrid(table);
+    const columns = table.querySelector(":scope > colgroup")?.children.length || 0;
+    return Math.min(1000, Math.max(grid?.width || table.rows[0]?.cells.length || 1, columns));
   }
 
   /** Reads stored column widths and fills missing values evenly. */
@@ -74,35 +113,6 @@
     return visualColumnWidths(table);
   }
 
-  /** Finds the cell covering a visual column in a row with spans. */
-  function findCellAtColumn(row, column) {
-    let cursor = 0;
-    for (const cell of row.cells) {
-      const end = cursor + Math.max(1, cell.colSpan);
-      if (column >= cursor && column < end) {
-        return { cell, start: cursor, end };
-      }
-      cursor = end;
-    }
-    return null;
-  }
-
-  /** Inserts a new cell at a visual column while respecting existing spans. */
-  function insertCellAtColumn(row, column) {
-    let cursor = 0;
-    for (const cell of row.cells) {
-      if (cursor >= column) {
-        const inserted = row.insertCell(cell.cellIndex);
-        inserted.append(document.createElement("br"));
-        return inserted;
-      }
-      cursor += Math.max(1, cell.colSpan);
-    }
-    const inserted = row.insertCell();
-    inserted.append(document.createElement("br"));
-    return inserted;
-  }
-
   /** Moves cell children while preserving a readable separator between values. */
   function appendCellContent(target, source) {
     if (
@@ -125,7 +135,7 @@
 
       const wrapperRect = wrapper.getBoundingClientRect();
       wrapper
-        .querySelectorAll('[data-editra-table-axis="column"]')
+        .querySelectorAll(':scope > [data-editra-table-axis="column"]')
         .forEach((handle, column) => {
           let cursor = 0;
           const cell = firstRowCells.find((item) => {
@@ -147,7 +157,7 @@
         });
 
       wrapper
-        .querySelectorAll('[data-editra-table-axis="row"]')
+        .querySelectorAll(':scope > [data-editra-table-axis="row"]')
         .forEach((handle, index) => {
           const row = table.rows[index];
           if (row) {
@@ -159,7 +169,7 @@
         });
 
       const corner = wrapper.querySelector(
-        '[data-editra-table-axis="corner"]',
+        ':scope > [data-editra-table-axis="corner"]',
       );
       if (corner) {
         const tableRect = table.getBoundingClientRect();
@@ -172,7 +182,7 @@
   /** Places the whole-table resize handle at the measured bottom-right corner. */
   function positionCornerHandle(wrapper, table) {
     const corner = wrapper.querySelector(
-      '[data-editra-table-axis="corner"]',
+      ':scope > [data-editra-table-axis="corner"]',
     );
     if (!corner) return;
     const wrapperRect = wrapper.getBoundingClientRect();
@@ -187,7 +197,8 @@
     let colgroup = table.querySelector(":scope > colgroup");
     if (!colgroup) {
       colgroup = document.createElement("colgroup");
-      table.prepend(colgroup);
+      if (table.caption) table.caption.after(colgroup);
+      else table.prepend(colgroup);
     }
     while (colgroup.children.length < columnCount) {
       const column = document.createElement("col");
@@ -202,18 +213,34 @@
 
   /** Adds non-persistent selection, resize, and movement UI around a table. */
   function decorateTable(core, table) {
-    let wrapper = table.closest(".editra-table-frame");
+    let wrapper = table.parentElement?.matches(".editra-table-frame") ? table.parentElement : null;
+    if (wrapper && [...wrapper.childNodes].some(node =>
+      node !== table && !node.matches?.("[data-editra-table-handle]") &&
+      (node.nodeType !== Node.TEXT_NODE || node.textContent.trim()))) wrapper = null;
     if (!wrapper) {
       wrapper = document.createElement("div");
       wrapper.className = "editra-table-frame";
+      // Wrapping a connected table rebases DOM ranges to the old parent.
+      // Keep cell endpoints through this synchronous, identity-preserving move.
+      const live = table.isConnected && core.activeRange(true);
+      const saved = live || core.selection;
+      const range = table.isConnected && core.isRangeInside(saved) &&
+        table.contains(saved.commonAncestorContainer) && core.snapshotRange(saved);
+      const endpoints = range && [range.startContainer, range.startOffset, range.endContainer, range.endOffset];
       if (table.isConnected) table.before(wrapper);
       wrapper.append(table);
+      if (range) {
+        range.setStart(endpoints[0], endpoints[1]);
+        range.setEnd(endpoints[2], endpoints[3]);
+        if (live) core.restoreSelection(range);
+        else core.selection = range;
+      }
     }
 
     table.style.tableLayout = "fixed";
     const colgroup = ensureColumns(table);
     wrapper
-      .querySelectorAll("[data-editra-table-handle]")
+      .querySelectorAll(":scope > [data-editra-table-handle]")
       .forEach((handle) => handle.remove());
 
     const controls = document.createDocumentFragment();
@@ -269,6 +296,7 @@
     table.dataset.editraBorder = "solid";
     table.dataset.editraBorderColor = "#1f1f1f";
     table.dataset.editraAllowRowSplitting = "true";
+    table.dataset.editraExplicitRowSplitting = "false";
     table.dataset.editraKeepRowsTogether = "false";
     table.dataset.editraKeepTableTogether = "false";
     table.dataset.editraRepeatHeader = "true";
@@ -286,7 +314,7 @@
       cell.append(document.createElement("br"));
       header.append(cell);
     }
-    const body = table.createTBody();
+    const body = safeRows > 1 ? table.createTBody() : null;
 
     for (let start = 1; start < safeRows; start += 25) {
       const fragment = document.createDocumentFragment();
@@ -313,7 +341,9 @@
 
   /** Creates, inserts, decorates, and selects a new table. */
   async function createAndInsertTable(core, rows, columns) {
+    const saved = core.snapshotRange();
     const table = await createTable(rows, columns);
+    if (core.destroyed || (saved && !core.restoreSelection(saved))) return false;
     const wrapper = decorateTable(core, table);
     if (!core.insertNode(wrapper)) return false;
     positionHandles(core, wrapper);
@@ -321,9 +351,50 @@
   }
 
   /** Normalizes table columns and records one content/layout update. */
-  function commit(core, table) {
-    if (table?.isConnected) decorateTable(core, table);
+  function commit(core, table, cell) {
+    if (table?.isConnected) {
+      decorateTable(core, table);
+      if (cell?.isConnected && !cell.contains(core.activeRange()?.commonAncestorContainer)) core.placeCaret(cell);
+    }
     return core.commitEdit();
+  }
+
+  // A column is not one contiguous DOM range. Keep the real caret in the
+  // anchor cell and paint separate ranges without serializing selection UI.
+  function clearAxis(state) {
+    const highlight = global.CSS.highlights?.get("editra-cells");
+    for (const range of state.ranges) highlight?.delete(range);
+    if (highlight?.size === 0) global.CSS.highlights.delete("editra-cells");
+    state.ranges = [];
+    state.axis = null;
+  }
+
+  function selectAxis(core, state, cell, axis) {
+    if (!cell) return false;
+    const cells = scopedCells(cell, axis);
+    if (!cells.length || !core.placeCaret(cell)) return false;
+    clearAxis(state);
+    state.activeCell = cell;
+    state.axis = axis;
+    if (global.Highlight && global.CSS.highlights) {
+      const highlight = global.CSS.highlights.get("editra-cells") || new Highlight();
+      for (const item of cells) {
+        const range = document.createRange();
+        range.selectNodeContents(item);
+        state.ranges.push(range);
+        highlight.add(range);
+      }
+      global.CSS.highlights.set("editra-cells", highlight);
+    }
+    core.emitState();
+    return cells;
+  }
+
+  function tableSelected(core, state) {
+    const range = core.activeRange(true);
+    return state.selectedTable?.isConnected && range && range.startContainer === range.endContainer &&
+      range.endOffset === range.startOffset + 1 &&
+      range.startContainer.childNodes[range.startOffset] === state.selectedTable;
   }
 
   /** Selects a table and exposes its resize and property controls. */
@@ -356,7 +427,7 @@
       state.activeCell?.closest("table") ||
       activeTable(core);
     if (!table || !core.editor.contains(table)) return false;
-    const wrapper = table.closest(".editra-table-frame");
+    const wrapper = table.parentElement.matches(".editra-table-frame") ? table.parentElement : null;
     const paragraph = document.createElement("p");
     paragraph.append(document.createElement("br"));
     (wrapper || table).before(paragraph);
@@ -369,160 +440,171 @@
     return commit(core, null);
   }
 
-  /** Merges the active cell with an adjacent horizontal or vertical cell. */
-  function mergeCells(core, options = {}) {
-    const cell = getCell(options);
+  /** Validate the complete rectangle before moving any content. */
+  function mergeCells(core, { cell, direction = "horizontal", count = 2 }) {
     const table = getTable(cell);
-    if (!cell || !table) return false;
-    const direction = options.direction ?? "horizontal";
-    const count = Math.max(2, Number(options.count) || 2);
-
-    if (direction === "vertical") {
-      const column = visualColumnIndex(cell);
-      let lastRow = cell.parentElement.rowIndex + Math.max(1, cell.rowSpan);
-      let merged = 1;
-      while (lastRow < table.rows.length && merged < count) {
-        const match = findCellAtColumn(table.rows[lastRow], column);
-        if (!match) break;
-        appendCellContent(cell, match.cell);
-        cell.rowSpan += Math.max(1, match.cell.rowSpan);
-        lastRow += Math.max(1, match.cell.rowSpan);
-        match.cell.remove();
-        merged += 1;
-      }
-      if (merged === 1) return false;
-    } else {
-      let merged = 1;
-      while (cell.nextElementSibling && merged < count) {
-        const next = cell.nextElementSibling;
-        cell.colSpan += Math.max(1, next.colSpan);
-        appendCellContent(cell, next);
-        next.remove();
-        merged += 1;
-      }
-      if (merged === 1) return false;
+    const grid = table && tableGrid(table);
+    count = Number(count);
+    if (!grid || !Number.isInteger(count) || count < 2 || !["horizontal", "vertical"].includes(direction)) return false;
+    const vertical = direction === "vertical";
+    const cells = [cell];
+    let width = cell.colSpan;
+    let height = cell.rowSpan;
+    while (cells.length < count) {
+      const y = cell.parentElement.rowIndex + (vertical ? height : 0);
+      const x = grid.starts.get(cell) + (vertical ? 0 : width);
+      const next = grid.slots[y]?.[x];
+      if (!next || next.parentElement.rowIndex !== y || grid.starts.get(next) !== x ||
+          next.parentElement.parentElement !== cell.parentElement.parentElement ||
+          (vertical ? next.colSpan !== width : next.rowSpan !== height)) return false;
+      if (vertical) height += next.rowSpan;
+      else width += next.colSpan;
+      if (width > 1000 || height > 65534) return false;
+      cells.push(next);
     }
-
-    return commit(core, table);
+    if (vertical) cell.rowSpan = height;
+    else cell.colSpan = width;
+    for (const other of cells.slice(1)) {
+      appendCellContent(cell, other);
+      other.remove();
+    }
+    return commit(core, table, cell);
   }
 
-  /** Splits row and column spans back into individual editable cells. */
-  function splitCell(core, options = {}) {
-    const cell = getCell(options);
+  function splitCell(core, { cell }) {
     const table = getTable(cell);
-    if (!cell || !table) return false;
-    const columns = Math.max(1, cell.colSpan);
-    const rows = Math.max(1, cell.rowSpan);
-    if (columns === 1 && rows === 1) return false;
-
-    const startColumn = visualColumnIndex(cell);
-    const startRow = cell.parentElement.rowIndex;
-    cell.colSpan = 1;
-    cell.rowSpan = 1;
-
-    for (let column = 1; column < columns; column += 1) {
-      const inserted = cell.parentElement.insertCell(cell.cellIndex + column);
-      inserted.append(document.createElement("br"));
+    const grid = table && tableGrid(table);
+    if (!grid || (cell.colSpan === 1 && cell.rowSpan === 1)) return false;
+    const x = grid.starts.get(cell);
+    for (let i = 0; i < cell.rowSpan; i++) {
+      const row = table.rows[cell.parentElement.rowIndex + i];
+      const before = [...row.cells].find(item => grid.starts.get(item) > x);
+      for (let j = i ? 0 : 1; j < cell.colSpan; j++) blankCell(row, before, cell);
     }
+    cell.removeAttribute("rowspan");
+    cell.removeAttribute("colspan");
+    return commit(core, table, cell);
+  }
 
-    for (let rowOffset = 1; rowOffset < rows; rowOffset += 1) {
-      const row = table.rows[startRow + rowOffset];
-      if (!row) break;
-      for (let column = 0; column < columns; column += 1) {
-        insertCellAtColumn(row, startColumn + column);
+  function addRow(core, options) {
+    const { cell, position = "after" } = options;
+    const table = getTable(options);
+    const grid = table && tableGrid(table);
+    if (!grid || (grid.slots.length + 1) * grid.width > 100000 || grid.slots.length >= 1000 || !["before", "after"].includes(position)) return false;
+    const anchor = cell?.parentElement || table.rows[table.rows.length - 1];
+    const before = position === "before";
+    const section = !before && anchor.parentElement === table.tHead && !anchor.nextElementSibling
+      ? table.tBodies[0] || table.createTBody() : anchor.parentElement;
+    const index = section === anchor.parentElement ? anchor.sectionRowIndex + (before ? 0 : 1) : 0;
+    const next = section.rows[index];
+    const crossing = next ? grid.slots[next.rowIndex].filter(item => item.parentElement !== next) : [];
+    const row = section.insertRow(index);
+    for (const item of new Set(crossing)) item.rowSpan++;
+    for (let i = crossing.length; i < grid.width; i++) blankCell(row);
+    return commit(core, table, cell || row.cells[0]);
+  }
+
+  function deleteRow(core, options) {
+    const table = getTable(options);
+    const row = options.cell?.parentElement || options.row;
+    const grid = table && tableGrid(table);
+    if (!grid || !row || row.closest("table") !== table) return false;
+    if (table.rows.length === 1) return deleteTable(core, installations.get(core), { table });
+    const index = row.rowIndex;
+    const section = row.parentElement;
+    for (const item of new Set(grid.slots[index])) {
+      if (item.rowSpan === 1) continue;
+      item.rowSpan--;
+      if (item.parentElement === row) {
+        const next = table.rows[index + 1];
+        const before = [...next.cells].find(other => grid.starts.get(other) > grid.starts.get(item));
+        next.insertBefore(item, before || null);
       }
     }
-    return commit(core, table);
+    row.remove();
+    if (!section.rows.length) section.remove();
+    const target = grid.slots[index + 1] || grid.slots[index - 1];
+    return commit(core, table, target[grid.starts.get(options.cell) ?? 0]);
   }
 
-  /** Adds a row matching the table's current visual column count. */
-  function addRow(core, options = {}) {
-    const cell = getCell(options);
-    const table = getTable(options) ?? getTable(cell);
-    if (!table) return false;
-    const anchorRow = cell?.parentElement;
-    const position = options.position ?? "after";
-    const rowIndex = anchorRow
-      ? anchorRow.rowIndex + (position === "before" ? 0 : 1)
-      : table.rows.length;
-    const row = table.insertRow(rowIndex);
-    const columns = visualColumnCount(table);
-    for (let index = 0; index < columns; index += 1) {
-      row.insertCell().append(document.createElement("br"));
-    }
-    return commit(core, table);
-  }
-
-  /** Deletes the active row or the complete table when it is the last row. */
-  function deleteRow(core, options = {}) {
-    const cell = getCell(options);
-    const table = getTable(options) ?? getTable(cell);
-    const row = cell?.parentElement ?? options.row;
-    if (!table || !row) return false;
-    if (table.rows.length === 1) {
-      table.closest(".editra-table-frame")?.remove();
-      return commit(core, null);
-    }
-    table.deleteRow(row.rowIndex);
-    return commit(core, table);
-  }
-
-  /** Adds a visual column across rows while respecting merged cells. */
-  function addColumn(core, options = {}) {
-    const cell = getCell(options);
-    const table = getTable(options) ?? getTable(cell);
-    if (!table) return false;
-    const position = options.position ?? "after";
-    const column = cell
-      ? visualColumnIndex(cell) +
-        (position === "before" ? 0 : Math.max(1, cell.colSpan))
-      : visualColumnCount(table);
-
+  function addColumn(core, options) {
+    const { cell, position = "after" } = options;
+    const table = getTable(options);
+    const grid = table && tableGrid(table);
+    if (!grid || (grid.width + 1) * grid.slots.length > 100000 || grid.width >= 1000 || !["before", "after"].includes(position)) return false;
+    const x = cell ? grid.starts.get(cell) + (position === "before" ? 0 : cell.colSpan) : grid.width;
     const colgroup = ensureColumns(table);
-    [...table.rows].forEach((row) => {
-      const match = findCellAtColumn(row, column);
-      if (match && column > match.start && column < match.end) {
-        match.cell.colSpan += 1;
+    const expanded = new Set();
+    grid.slots.forEach((line, y) => {
+      const item = line[x];
+      if (item && item === line[x - 1]) {
+        if (!expanded.has(item)) item.colSpan++;
+        expanded.add(item);
       } else {
-        insertCellAtColumn(row, column);
+        const row = table.rows[y];
+        blankCell(row, [...row.cells].find(other => grid.starts.get(other) >= x));
       }
     });
-    const reference = colgroup.children[column] ?? null;
-    const newColumn = document.createElement("col");
-    newColumn.style.width = `${100 / visualColumnCount(table)}%`;
-    colgroup.insertBefore(newColumn, reference);
-    return commit(core, table);
+    const column = document.createElement("col");
+    column.style.width = 100 / (grid.width + 1) + "%";
+    colgroup.insertBefore(column, colgroup.children[x] || null);
+    return commit(core, table, cell);
   }
 
-  /** Deletes a visual column and adjusts any cells that span across it. */
-  function deleteColumn(core, options = {}) {
-    const cell = getCell(options);
-    const table = getTable(options) ?? getTable(cell);
-    if (!table || visualColumnCount(table) <= 1) return false;
-    const column = cell
-      ? visualColumnIndex(cell)
-      : Math.max(0, Number(options.column) || 0);
+  function deleteColumn(core, options) {
+    const { cell } = options;
+    const table = getTable(options);
+    const grid = table && tableGrid(table);
+    if (!grid || grid.width <= 1) return false;
+    const x = cell ? grid.starts.get(cell) : Number(options.column ?? 0);
+    if (!Number.isInteger(x) || x < 0 || x >= grid.width) return false;
+    const line = grid.slots[cell?.parentElement.rowIndex ?? 0];
+    for (const item of new Set(grid.slots.map(row => row[x]))) {
+      if (item.colSpan > 1) item.colSpan--;
+      else item.remove();
+    }
+    table.querySelector(":scope > colgroup")?.children[x]?.remove();
+    return commit(core, table, line[x + 1] || line[x - 1]);
+  }
 
-    [...table.rows].forEach((row) => {
-      const match = findCellAtColumn(row, column);
-      if (!match) return;
-      if (match.cell.colSpan > 1) match.cell.colSpan -= 1;
-      else match.cell.remove();
-    });
-    table.querySelector(":scope > colgroup")?.children[column]?.remove();
-    return commit(core, table);
+  function setHeaderRow(core, options) {
+    const table = getTable(options);
+    if (!table || !tableGrid(table)) return false;
+    const enable = options.enabled ?? !table.tHead;
+    if (typeof enable !== "boolean" || enable === !!table.tHead || table.tHead?.rows.length > 1) return false;
+    const row = table.rows[0];
+    if ([...row.cells].some(item => item.rowSpan > 1)) return false;
+    const previous = row.parentElement;
+    const section = enable ? table.createTHead() : table.tBodies[0] || table.createTBody();
+    section.prepend(row);
+    if (!previous.rows.length) previous.remove();
+    const anchor = options.cell || core.containingBlock(core.activeRange(), "td,th");
+    const index = anchor?.cellIndex ?? 0;
+    for (const item of [...row.cells]) {
+      const replacement = document.createElement(enable ? "th" : "td");
+      for (const attr of item.attributes) replacement.setAttribute(attr.name, attr.value);
+      if (enable) replacement.scope = "col";
+      else replacement.removeAttribute("scope");
+      replacement.append(...item.childNodes);
+      item.replaceWith(replacement);
+    }
+    return commit(core, table, table.contains(anchor) ? anchor : row.cells[index] || row.cells[0]);
   }
 
   /** Applies table and cell border width/style settings. */
   function setTableBorder(core, options = {}) {
     const table = getTable(options);
     if (!table) return false;
-    const style = ["solid", "dashed", "none"].includes(options.style)
-      ? options.style
-      : "solid";
+    const style = options.style ?? table.dataset.editraBorder ?? "solid";
+    if (!["solid", "dashed", "dotted", "double", "none"].includes(style)) return false;
+    if (options.width != null && !global.CSS.supports("border-width", String(options.width))) return false;
+    if (options.color != null && !global.CSS.supports("color", options.color)) return false;
     table.dataset.editraBorder = style;
-    [...table.querySelectorAll("td, th")].forEach((cell) => {
+    if (options.color) table.dataset.editraBorderColor = options.color;
+    tableCells(table).forEach((cell) => {
       cell.style.borderStyle = style;
+      if (options.width != null) cell.style.borderWidth = options.width;
+      if (options.color) cell.style.borderColor = options.color;
     });
     return commit(core, table);
   }
@@ -542,7 +624,7 @@
     const color = String(requested || "").trim();
     if (!global.CSS?.supports?.("color", color)) return false;
     table.dataset.editraBorderColor = color;
-    [...table.querySelectorAll("td, th")].forEach((cell) => {
+    tableCells(table).forEach((cell) => {
       cell.style.borderColor = color;
       cell.style.borderWidth ||= "1px";
       cell.style.borderStyle ||= table.dataset.editraBorder || "solid";
@@ -555,16 +637,11 @@
     const cell = getCell(options);
     const table = getTable(cell);
     if (!cell || !table) return false;
-    const color = options.color || "#fff2a8";
+    const color = options.color ?? "#fff2a8";
     const scope = options.scope ?? "cell";
-    let cells = [cell];
-    if (scope === "row") cells = [...cell.parentElement.cells];
-    else if (scope === "column") {
-      const column = visualColumnIndex(cell);
-      cells = [...table.rows]
-        .map((row) => findCellAtColumn(row, column)?.cell)
-        .filter(Boolean);
-    }
+    if (!global.CSS.supports("color", color)) return false;
+    const cells = scopedCells(cell, scope);
+    if (!cells.length) return false;
     cells.forEach((item) => {
       item.style.backgroundColor = color;
     });
@@ -576,10 +653,9 @@
     const cell = getCell(options);
     const table = getTable(options) ?? getTable(cell);
     if (!table) return false;
-    const alignment = ["left", "center", "right"].includes(options.alignment)
-      ? options.alignment
-      : "left";
-    const cells = cell ? [cell] : [...table.querySelectorAll("td, th")];
+    const alignment = options.alignment ?? "left";
+    if (!["left", "center", "right"].includes(alignment)) return false;
+    const cells = cell ? [cell] : tableCells(table);
     cells.forEach((item) => {
       item.style.textAlign = alignment;
     });
@@ -591,7 +667,7 @@
       .querySelector(".editra-table-picker")
       ?.dispatchEvent(new CustomEvent("editra:close"));
 
-    const gridRows = Math.min(20, Math.max(1, Number(options.gridRows) || 8));
+    const gridRows = Math.min(20, Math.max(1, Number(options.gridRows) || 10));
     const gridColumns = Math.min(20, Math.max(1, Number(options.gridColumns) || 10));
     const picker = document.createElement("div");
     picker.className = "editra-table-picker";
@@ -720,7 +796,8 @@
     }
 
     function handleOutside(event) {
-      if (!picker.contains(event.target) && !trigger?.contains(event.target)) close();
+      if (!state.contextMenu?.contains(event.target) && !core.toolbar.card.contains(event.target)) clearAxis(state);
+      if (core.toolbar.popup?.panel !== picker && !picker.contains(event.target) && !trigger?.contains(event.target)) close();
     }
 
     function close() {
@@ -750,9 +827,11 @@
 
   /** Inserts a configured table or opens the visual grid-size chooser. */
   function insertTable(core, options = {}) {
+    if (!options || typeof options !== "object") return false;
     const rows = Number(options.rows);
     const columns = Number(options.columns);
-    if (rows > 0 && columns > 0) {
+    if (options.rows != null || options.columns != null) {
+      if (!Number.isInteger(rows) || !Number.isInteger(columns) || rows < 1 || columns < 1 || rows > 1000 || columns > 100) return false;
       return createAndInsertTable(core, rows, columns);
     }
     return openGridSelector(core, options);
@@ -853,6 +932,96 @@
     state.contextMenu?.querySelectorAll("[data-table-panel]").forEach((button) => button.setAttribute("aria-expanded", "false"));
   }
 
+  function changeRepeatRow(core, { cell, row = cell?.parentElement, sectionKey }, remove) {
+    if (!row || core.editor.contentEditable !== "true" || core.state.codeView ||
+        row.closest('[contenteditable="false"]')) return false;
+    if (remove) {
+      if (!row.hasAttribute("data-editra-repeat-row")) return false;
+      row.removeAttribute("data-editra-repeat-row");
+    } else {
+      if (!global.EditraDocumentSchema.fields.metadata({ key: sectionKey }) ||
+          Array.from(core.editor.querySelectorAll("[data-editra-repeat-row]")).some(other => other !== row)) return false;
+      row.dataset.editraRepeatRow = sectionKey;
+    }
+    return commit(core, row.closest("table"), cell || row.cells[0]);
+  }
+
+  function appendRepeatActions(core, state, panel) {
+    const cell = state.activeCell;
+    const row = cell.parentElement;
+    const marked = row.hasAttribute("data-editra-repeat-row");
+    function action(label, run) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.textContent = label;
+      if (run) button.addEventListener("click", run);
+      panel.append(button);
+      return button;
+    }
+    const configure = action(marked ? "Edit repeated row" : "Repeat row", () => {
+      panel.replaceChildren();
+      panel.classList.add("editra-table-properties");
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-label", "Repeat row");
+      const form = document.createElement("form");
+      form.className = "editra-table-property-fields";
+      const label = document.createElement("label");
+      label.textContent = "Section key";
+      const input = document.createElement("input");
+      input.required = true;
+      input.value = row.dataset.editraRepeatRow ?? "";
+      label.append(input);
+      const apply = document.createElement("button");
+      apply.type = "submit";
+      apply.textContent = "Apply";
+      form.append(label, apply);
+      panel.append(form);
+      input.addEventListener("input", () => {
+        input.setCustomValidity("");
+        input.removeAttribute("aria-invalid");
+      });
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        if (!core.executeCommand("setRepeatRow", { cell, sectionKey: input.value })) {
+          input.setCustomValidity("Use a unique key starting with a letter, up to 64 letters, digits, underscores or hyphens. Reserved names are unavailable.");
+          input.setAttribute("aria-invalid", "true");
+          core.announce(input.validationMessage);
+          input.reportValidity();
+          return;
+        }
+        closeTablePanel(state);
+        core.focus();
+        core.placeCaret(cell);
+      });
+      positionTableToolbar(core, state);
+      input.focus();
+    });
+    configure.disabled = !marked && !!core.editor.querySelector("[data-editra-repeat-row]");
+    if (!marked) return;
+    const remove = action("Remove repetition");
+    remove.dataset.tableCommand = "removeRepeatRow";
+    const productivity = core.plugins.get("productivity");
+    if (!productivity || productivity.disabled) return;
+    function openField(target) {
+      if (!core.editor.contains(cell) || cell.parentElement !== row) return;
+      closeTablePanel(state);
+      core.focus();
+      if (!core.restoreSelection() || !cell.contains(core.activeRange()?.commonAncestorContainer)) {
+        core.placeCaret(cell, cell.childNodes.length);
+      }
+      core.executeCommand("insertMergeField", { repeatCell: cell, target });
+    }
+    action("Insert placeholder", () => openField());
+    const keys = new Set();
+    for (const field of cell.querySelectorAll("span[data-editra-placeholder]")) {
+      const key = field.dataset.editraPlaceholder;
+      if (keys.has(key)) continue;
+      keys.add(key);
+      action("Edit " + key, () => openField(field));
+    }
+  }
+
   function openTablePanel(core, state, kind, trigger) {
     const wasOpen = trigger.getAttribute("aria-expanded") === "true";
     closeTablePanel(state);
@@ -867,10 +1036,11 @@
     } else {
       panel.setAttribute("role", "menu");
       panel.setAttribute("aria-label", kind === "merge" ? "Merge cells" : `${kind === "row" ? "Row" : "Column"} actions`);
-      const actions = kind === "row" ? [["addRow", "Insert row above", "before"], ["addRow", "Insert row below", "after"], ["deleteRow", "Delete row"]]
-        : kind === "column" ? [["addColumn", "Insert column left", "before"], ["addColumn", "Insert column right", "after"], ["deleteColumn", "Delete column"]]
-          : [["mergeCells", "Merge cell right", "horizontal"], ["mergeCells", "Merge cell down", "vertical"], ["splitCell", "Split cell"]];
+      const actions = kind === "row" ? [["addRow", "Insert row above", "before"], ["addRow", "Insert row below", "after"], ["deleteRow", "Delete row"], ["selectRow", "Select row"], ["setHeaderRow", state.activeCell.closest("table").tHead ? "Remove header row" : "Use first row as header"]]
+        : kind === "column" ? [["addColumn", "Insert column left", "before"], ["addColumn", "Insert column right", "after"], ["deleteColumn", "Delete column"], ["selectColumn", "Select column"]]
+          : [["mergeCells", "Merge cell right", "horizontal"], ["mergeCells", "Merge cell down", "vertical"], ["splitCell", "Split cell"], ["clearCell", "Clear cell contents"]];
       actions.forEach(([command, label, value]) => {
+        if (command === "setHeaderRow") appendRepeatActions(core, state, panel);
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = label;
@@ -896,24 +1066,22 @@
     if (!table || !core.editor.contains(table)) return false;
     const target = options.scope === "cell" ? cell : table;
     if (!target || !table.contains(target)) return false;
+    if (options.scope && !["cell", "table"].includes(options.scope)) return false;
+    const backgrounds = target === cell ? scopedCells(cell, options.backgroundScope ?? "cell") : [];
+    if (target === cell && !backgrounds.length) return false;
     const properties = options.properties ?? {};
+    if (typeof properties !== "object" || !Object.keys(properties).length) return false;
     const allowed = ["width", "height", "borderWidth", "borderStyle", "borderColor", "backgroundColor", "padding", "textAlign", "verticalAlign", "marginLeft", "marginRight"];
     for (const [key, value] of Object.entries(properties)) {
       if (!allowed.includes(key) || (value !== "" && !global.CSS?.supports?.(key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`), value))) return false;
     }
     Object.entries(properties).forEach(([key, value]) => {
       target.style[key] = value;
-      if (target === cell && key === "backgroundColor" && options.backgroundScope === "row") {
-        [...cell.parentElement.cells].forEach((item) => { item.style.backgroundColor = value; });
-      } else if (target === cell && key === "backgroundColor" && options.backgroundScope === "column") {
-        const column = visualColumnIndex(cell);
-        [...table.rows].forEach((row) => {
-          const item = findCellAtColumn(row, column)?.cell;
-          if (item) item.style.backgroundColor = value;
-        });
+      if (target === cell && key === "backgroundColor") {
+        backgrounds.forEach(item => { item.style.backgroundColor = value; });
       }
       if (target === table && key.startsWith("border")) {
-        [...table.querySelectorAll("td, th")].filter((item) => item.closest("table") === table).forEach((item) => { item.style[key] = value; });
+        tableCells(table).forEach((item) => { item.style[key] = value; });
       }
     });
     if (target === table) {
@@ -1002,7 +1170,7 @@
       field("padding", "Padding", cell.style.padding || computed.paddingTop);
       field("textAlign", "Horizontal alignment", ["left", "center", "right", "justify"].includes(computed.textAlign) ? computed.textAlign : "left", [["left", "Left"], ["center", "Center"], ["right", "Right"], ["justify", "Justify"]]);
       field("verticalAlign", "Vertical alignment", computed.verticalAlign, [["top", "Top"], ["middle", "Middle"], ["bottom", "Bottom"]]);
-      field("backgroundScope", "Apply background to", "cell", [["cell", "Cell"], ["row", "Row"], ["column", "Column"]]);
+      field("backgroundScope", "Apply background to", state.axis || "cell", [["cell", "Cell"], ["row", "Row"], ["column", "Column"]]);
     } else {
       field("tableAlignment", "Table alignment", table.style.marginLeft === "auto" ? table.style.marginRight === "auto" ? "center" : "right" : "left", [["left", "Left"], ["center", "Center"], ["right", "Right"]]);
     }
@@ -1051,6 +1219,8 @@
     if (installations.has(core)) return installations.get(core);
     const state = {
       activeCell: null,
+      ranges: [],
+      axis: null,
       selectedTable: null,
       activeDragCleanup: null,
       contextMenu: null,
@@ -1059,6 +1229,16 @@
 
     const commands = {
       insertTable: (options) => insertTable(core, options),
+      selectRow: ({ cell }) => selectAxis(core, state, cell, "row"),
+      selectColumn: ({ cell }) => selectAxis(core, state, cell, "column"),
+      setHeaderRow: options => setHeaderRow(core, options),
+      setRepeatRow: options => changeRepeatRow(core, options, false),
+      removeRepeatRow: options => changeRepeatRow(core, options, true),
+      clearCell: ({ cell }) => {
+        if (!cell) return false;
+        cell.replaceChildren(document.createElement("br"));
+        return commit(core, getTable(cell), cell);
+      },
       mergeCells: (options) => mergeCells(core, options),
       splitCell: (options) => splitCell(core, options),
       addRow: (options) => addRow(core, options),
@@ -1094,9 +1274,23 @@
     Object.entries(commands).forEach(([name, handler]) => {
       state.unregisterCommands.push(
         core.registerCommand(name, (options, ...args) => {
-          const table = getTable(options);
-          const cell = getCell(options ?? {});
-          if ((table && !core.editor.contains(table)) || (cell && !core.editor.contains(cell))) return false;
+          if (name === "insertTable" || name === "tableStressTest") return handler(options, ...args);
+          if (options instanceof HTMLTableCellElement) options = { cell: options };
+          else if (options instanceof HTMLTableElement) options = { table: options };
+          else if (typeof options === "string" && name === "setTableBorderColor") options = { color: options };
+          else if (options != null && typeof options !== "object") return false;
+          options = { ...options };
+          const current = core.containingBlock(core.activeRange(), "td,th");
+          if (!options.cell && !options.table && !options.row && current) options.cell = current;
+          const table = getTable(options) || options.row?.closest?.("table") || (tableSelected(core, state) && state.selectedTable);
+          if (!(table instanceof HTMLTableElement) || table.closest(".editra-editor") !== core.editor) return false;
+          if (options.cell && (!(options.cell instanceof HTMLTableCellElement) ||
+              options.cell.closest("table") !== table || !options.cell.parentElement.matches("tr"))) return false;
+          if (options.row && (!(options.row instanceof HTMLTableRowElement) || options.row.closest("table") !== table ||
+              (options.cell && options.cell.parentElement !== options.row))) return false;
+          options.table = table;
+          if (state.axis && !["setCellBackground", "setTablePresentation"].includes(name)) clearAxis(state);
+          if (state.axis && state.activeCell === options.cell && name === "setCellBackground") options.scope ??= state.axis;
           return handler(options, ...args);
         }, {
           plugin: "table",
@@ -1283,6 +1477,7 @@
     }
 
     function handleCellPointerDown(event) {
+      clearAxis(state);
       const cell = event.target.closest?.("td, th");
       if (!cell || !core.editor.contains(cell)) return;
       const objectInteraction = event.target.closest?.(
@@ -1325,7 +1520,7 @@
         core.state.tableSelected = false;
       }
       core.restoreSelection();
-      core.executeCommand(command, {
+      const result = core.executeCommand(command, {
         cell: state.activeCell,
         table: state.activeCell?.closest("table"),
         direction: button.dataset.direction,
@@ -1333,6 +1528,7 @@
         alignment: button.dataset.alignment,
         position: button.dataset.position,
       });
+      if (result === false) { core.announce("Table operation unavailable"); return; }
       closeTablePanel(state);
       if (!state.activeCell?.isConnected) {
         const row = table?.rows[Math.min(rowIndex, table.rows.length - 1)];
@@ -1392,9 +1588,15 @@
     function handleSelectionChange() {
       if (state.contextMenu?.contains(document.activeElement)) return;
       if (core.toolbar.popup || core.menubar?.openMenu || core.menubar?.chooser) return;
-      if (state.selectedTable?.isConnected) { positionTableToolbar(core, state); return; }
+      if (tableSelected(core, state)) { positionTableToolbar(core, state); return; }
+      if (state.selectedTable) {
+        state.selectedTable.closest(".editra-table-frame")?.classList.remove("is-table-selected");
+        state.selectedTable = null;
+        core.state.tableSelected = false;
+      }
       const range = core.activeRange(true);
       const cell = core.containingBlock(range, "td,th");
+      if (state.axis && cell !== state.activeCell) clearAxis(state);
       if (cell && core.editor.contains(cell) && core.editor.contentEditable !== "false") {
         if (state.activeCell !== cell) openContextMenu(core, state, cell);
         else positionTableToolbar(core, state);
@@ -1408,6 +1610,9 @@
     }
 
     function handleKeydown(event) {
+      if (event.isComposing) return;
+      if (!core.editor.contains(event.target) && !state.contextMenu?.contains(event.target)) return;
+      if (core.editor.contains(event.target) && event.target.matches("input,select,textarea")) return;
       if (
         event.key === "Tab" &&
         !state.contextMenu?.contains(event.target) &&
@@ -1418,12 +1623,12 @@
         const cell = core.containingBlock(core.activeRange(true), "td,th");
         const table = cell?.closest("table");
         if (cell && table && core.editor.contains(table)) {
-          let cells = [...table.querySelectorAll("th, td")];
+          let cells = tableCells(table);
           const index = cells.indexOf(cell);
           let target = cells[index + (event.shiftKey ? -1 : 1)] || null;
           if (!target && !event.shiftKey) {
-            addRow(core, { table, cell, position: "after" });
-            cells = [...table.querySelectorAll("th, td")];
+            if (!core.executeCommand("addRow", { table, cell, position: "after" })) return;
+            cells = tableCells(table);
             target = cells[index + 1] || cells.at(-1) || null;
           }
           if (target) {
@@ -1431,7 +1636,12 @@
             event.stopPropagation();
             state.activeCell = target;
             core.editor.focus({ preventScroll: true });
-            core.placeCaret(target);
+            if (core.placeCaret(target)) {
+              const row = target.parentElement.rowIndex + 1;
+              const column = (tableGrid(table)?.starts.get(target) ?? target.cellIndex) + 1;
+              core.announce(core.translate("table.position", "Row {row}, column {column}")
+                .replace("{row}", row).replace("{column}", column));
+            }
             core.emitState();
             return;
           }
@@ -1440,18 +1650,19 @@
       if (
         (event.key === "Delete" || event.key === "Backspace") &&
         !state.contextMenu?.contains(event.target) &&
-        state.selectedTable?.isConnected
+        tableSelected(core, state)
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        deleteTable(core, state);
+        core.executeCommand("deleteTable", { table: state.selectedTable });
         return;
       }
       if (event.key === "Escape" && state.contextMenu) {
         event.preventDefault();
         if (state.contextMenu.querySelector(".editra-table-panel")) {
+          const trigger = state.contextMenu.querySelector('[aria-expanded="true"]');
           closeTablePanel(state); positionTableToolbar(core, state);
-          core.focus(); core.restoreSelection();
+          trigger?.focus();
         } else {
           state.contextMenu.remove(); state.contextMenu = null;
           core.focus(); core.restoreSelection();
@@ -1464,10 +1675,12 @@
       }
       if (state.contextMenu?.contains(event.target) && !event.target.matches("input, select, textarea")) {
         const group = event.target.closest('[role="menu"], .editra-table-tools');
-        if (group && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+        if (group && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
           event.preventDefault();
           const buttons = [...group.querySelectorAll("button:not(:disabled)")];
           const index = buttons.indexOf(event.target);
+          if (event.key === "Home") return buttons[0]?.focus();
+          if (event.key === "End") return buttons.at(-1)?.focus();
           buttons[(index + (event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length]?.focus();
         }
       }
@@ -1479,6 +1692,7 @@
           state.contextMenu?.remove();
           state.contextMenu = null;
           state.activeCell = null;
+          clearAxis(state);
         }
         if (state.selectedTable && !state.selectedTable.isConnected) {
           state.selectedTable = null;
@@ -1503,6 +1717,7 @@
     core.registerCleanup(() => {
       state.activeDragCleanup?.();
       state.contextMenu?.remove();
+      clearAxis(state);
       observer.disconnect();
       core.editor.removeEventListener("pointerdown", handleResizeDown);
       core.editor.removeEventListener("pointerdown", handleCellPointerDown);

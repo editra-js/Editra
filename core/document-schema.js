@@ -45,7 +45,7 @@
     return parent;
   }
 
-  function repairChildren(element, allowed, report) {
+  function repairChildren(element, allowed, report, covered = false) {
     const tag = element.localName;
     const list = tag === "ul" || tag === "ol";
     let group;
@@ -66,7 +66,7 @@
         group = wrap(child, tag === "table" ? "tbody" : "tr");
       }
     }
-    if (tag === "table" ? !element.querySelector(":scope > :is(thead,tbody,tfoot)") : !element.children.length) {
+    if (tag === "table" ? !element.querySelector(":scope > :is(thead,tbody,tfoot)") : !element.children.length && !covered) {
       report("Empty " + tag);
       const child = element.ownerDocument.createElement(
         list ? "li" : tag === "table" ? "tbody" : tag === "tr" ?
@@ -76,8 +76,21 @@
       if (list || tag === "tr") child.append(element.ownerDocument.createElement("br"));
     }
     if (!list && tag !== "tr") {
-      for (const child of element.children) {
-        if (children.has(child.localName)) repairChildren(child, children.get(child.localName), report);
+      // A row entirely covered by cells from above needs no extra td.
+      const rows = [...element.children];
+      let spanEnd = 0;
+      for (const [index, child] of rows.entries()) {
+        if (!children.has(child.localName)) continue;
+        repairChildren(child, children.get(child.localName), report, index < spanEnd);
+        if (child.localName !== "tr") continue;
+        for (const cell of child.cells) {
+          const remaining = rows.length - index;
+          if (!cell.rowSpan || cell.rowSpan > remaining) {
+            report("Row span outside its section");
+            cell.rowSpan = remaining;
+          }
+          spanEnd = Math.max(spanEnd, index + cell.rowSpan);
+        }
       }
     }
   }
@@ -96,6 +109,106 @@
       element.before(block);
     }
     if (!element.hasChildNodes() && !element.attributes.length) element.remove();
+  }
+
+  // Only explicit spans participate in typed merges. Legacy fields stay independent.
+  const prefix = "data-editra-placeholder";
+  const flags = ["required", "readOnly", "repeatable", "hidden", "generated", "sensitive"];
+  const properties = ["key", "label", "type", "format", "hint", "allowedValues",
+    "defaultValue", "fallback", ...flags];
+  const attribute = (key) => key === "key" ? prefix :
+    prefix + "-" + key.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
+  const safeText = (value) => typeof value === "string" && value.length <= 4096 &&
+    !/[\x00-\x08\x0b-\x1f\x7f]/.test(value);
+  const formats = { text: ["uppercase", "lowercase"], number: ["integer", "fixed2"],
+    currency: ["USD", "EUR", "GBP", "INR", "JPY"], date: ["YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY"],
+    email: [], phone: [], boolean: ["yes/no"], list: [] };
+
+  function formatValue(field, value) {
+    if (field.repeatable && Array.isArray(value)) {
+      if (!value.length || value.length > 100) return null;
+      const items = Array.from(value, (item) => formatValue({ ...field, repeatable: false }, item));
+      return items.includes(null) ? null : items.join(", ");
+    }
+    const { type, format } = field;
+    if (type === "boolean") return typeof value !== "boolean" ? null :
+      format === "yes/no" ? (value ? "Yes" : "No") : String(value);
+    if (type === "number" || type === "currency") {
+      if (!Number.isFinite(value) || (format === "integer" && !Number.isSafeInteger(value))) return null;
+      if (type === "currency") return new Intl.NumberFormat("en-US",
+        { style: "currency", currency: format || "USD" }).format(value);
+      return format === "fixed2" ? value.toFixed(2) : String(value);
+    }
+    if (!safeText(value) || !value.trim()) return null;
+    if (type === "list" && !field.allowedValues.includes(value)) return null;
+    if (type === "email" && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value)) return null;
+    if (type === "phone" && (!/^\+?[\d ().-]+$/.test(value) ||
+        !/^\d{7,15}$/.test(value.replace(/\D/g, "")))) return null;
+    if (type === "date") {
+      if (!/^\d{4}-\d\d-\d\d$/.test(value) || !Number.isFinite(Date.parse(value)) ||
+          new Date(value).toISOString().slice(0, 10) !== value) return null;
+      const [y, m, d] = value.split("-");
+      if (format === "DD/MM/YYYY") return [d, m, y].join("/");
+      if (format === "MM/DD/YYYY") return [m, d, y].join("/");
+    }
+    return format === "uppercase" ? value.toUpperCase() :
+      format === "lowercase" ? value.toLowerCase() : value;
+  }
+
+  function metadata(options) {
+    if (!options || typeof options !== "object" || Array.isArray(options) ||
+        Object.keys(options).some((name) => !properties.includes(name))) return null;
+    const field = { type: "text", ...options };
+    const { key, type, format, allowedValues } = field;
+    if (typeof key !== "string" || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(key) ||
+        key in Object.prototype || key === "prototype" ||
+        typeof type !== "string" || !Object.hasOwn(formats, type) ||
+        (format !== undefined && !formats[type].includes(format)) ||
+        flags.some((flag) => flag in field && typeof field[flag] !== "boolean") ||
+        ["label", "hint"].some((name) => name in field && !safeText(field[name]))) return null;
+    if (type === "list") {
+      if (!Array.isArray(allowedValues) || !allowedValues.length || allowedValues.length > 100 ||
+          !Array.from(allowedValues).every((item) => safeText(item) && item.trim())) return null;
+    } else if ("allowedValues" in field) return null;
+    for (const name of ["defaultValue", "fallback"]) {
+      if (name in field && formatValue(field, field[name]) === null) return null;
+    }
+    return field;
+  }
+
+  function readField(node) {
+    if (node.localName !== "span") return null;
+    const options = {};
+    for (const key of properties) {
+      const raw = node.getAttribute(attribute(key));
+      if (raw === null) continue;
+      if (flags.includes(key) || ["allowedValues", "defaultValue", "fallback"].includes(key)) {
+        try { options[key] = JSON.parse(raw); } catch { return null; }
+      } else options[key] = raw;
+    }
+    return metadata(options);
+  }
+
+  function writeField(node, field) {
+    const set = (name, value) => {
+      if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+    };
+    for (const key of properties) {
+      if (!(key in field)) node.removeAttribute(attribute(key));
+      else set(attribute(key), ["key", "type", "label", "hint", "format"].includes(key)
+        ? field[key] : JSON.stringify(field[key]));
+    }
+    set("contenteditable", "false");
+    set("data-editra-selectable", "true");
+    set("data-editra-draggable", "true");
+    // Atomic tokens are not form controls. Include required state in their accessible name.
+    set("role", "group");
+    set("tabindex", "0");
+    set("aria-label", (field.label || field.key) + (field.required ? ", required" : ""));
+    if (field.hint) set("aria-description", field.hint);
+    else node.removeAttribute("aria-description");
+    const token = "{" + field.key + "}";
+    if (node.childElementCount || node.textContent !== token) node.textContent = token;
   }
 
   class DocumentContract {
@@ -151,6 +264,14 @@
             el.classList.remove(name);
             el.removeAttribute("contenteditable");
           }
+        }
+        if (el.hasAttribute(prefix)) {
+          const field = readField(el);
+          if (!field || el.matches(".editra-merge-field,.editra-media-frame") || el.querySelector("table,ul,ol,p,div")) {
+            report("Invalid placeholder");
+            el.removeAttribute(prefix);
+            el.removeAttribute("contenteditable");
+          } else writeField(el, field);
         }
         if (el.matches(".editra-merge-field") && (tag !== "span" || !el.dataset.field?.trim())) {
           report("Invalid merge field");
@@ -341,13 +462,17 @@
       };
       const container = document.createElement("div");
       documentModel.content.forEach((node) => container.append(create(node)));
-      return String(this.contract.normalizeHTML(this.contract.normalize(container).innerHTML, {
+      // JSON styles enter as inert data. Restore only validated declarations
+    // before the normal import sanitizer in non-regulated profiles.
+    if (!this.editor.security.config.regulated) this.editor.security.restoreDeferredStyles(container, true);
+    return String(this.contract.normalizeHTML(this.contract.normalize(container).innerHTML, {
         trusted: false,
         kind: "structured document import",
       }));
     }
   }
 
+  EditraDocumentSchema.fields = { metadata, readField, writeField, formatValue };
   EditraDocumentSchema.schema = SCHEMA;
   EditraDocumentSchema.version = VERSION;
   global.EditraDocumentSchema = EditraDocumentSchema;

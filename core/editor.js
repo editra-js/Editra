@@ -326,6 +326,13 @@
     setCellBackground: "table",
     setTableAlignment: "table",
     selectTable: "table",
+    selectRow: "table",
+    selectColumn: "table",
+    clearCell: "table",
+    setHeaderRow: "table",
+    setRepeatRow: "table",
+    removeRepeatRow: "table",
+    setTablePresentation: "table",
     deleteTable: "table",
     tableStressTest: "table",
     insertImage: "image",
@@ -337,6 +344,7 @@
     previewMergeFields: "productivity",
     exportPDF: "export",
     exportWord: "export",
+    exportDOCX: "export",
     exportHTML: "export",
     exportDocument: "export",
     exportStressTest: "export",
@@ -1449,6 +1457,7 @@ class EditraCore {
     this.host.form?.addEventListener("reset", this.handleFormReset);
     document.addEventListener("selectionchange", this.handleSelectionChange);
     this.mediaObserver = new MutationObserver(() => {
+      if (!this.objectUrls.size && !this.activeResizeFrame) return;
       this.scheduleUpdate("media-removal-cleanup", () =>
         this.releaseRemovedObjectUrls(),
       );
@@ -1570,6 +1579,18 @@ class EditraCore {
       if (document.fullscreenElement) return document.exitFullscreen();
       return this.toolbar.card.requestFullscreen?.() ?? false;
     });
+    register("insertPlaceholder", (options) => this.#writePlaceholder(options));
+    register("editPlaceholder", (key, patch, target) => typeof key === "string" && this.#writePlaceholder(patch, key, target));
+    register("setPlaceholderValues", (values) => {
+      const result = this.#resolveFields(values, true);
+      if (!result.valid || !values) return false;
+      this.#fieldValues = structuredClone(result.resolved);
+      return true;
+    });
+    register("previewPlaceholders", (values) => this.#showFields(values, "preview"));
+    register("previewRenderedTemplate", (data) => this.#previewRenderedTemplate(data));
+    register("mergePlaceholders", (values) => this.#showFields(values, "merged"));
+    register("exitPreviewMode", () => this.#closeFields());
     register("merge-preview", () => this.dispatchCommand("merge-preview"));
     register("toggle-rulers", () => this.executeCommand("toggleRuler"));
     register("link", (options = {}) => {
@@ -1759,6 +1780,7 @@ class EditraCore {
       unregister();
     };
     const outside = (event) => {
+      if (this.toolbar?.popup?.panel === dialog) return;
       if (!dialog.contains(event.target)) close();
     };
     const keydown = (event) => {
@@ -2077,15 +2099,21 @@ class EditraCore {
   /** Lazy loading resumes the same authorized invocation, without a second rate charge. */
   #resolveCommand(name, args) {
     if (this.destroyed) return false;
+    if (this.placeholderView && !["exitPreviewMode", "exportDOCX", "exportHTML", "exportWord", "exportPDF",
+      "exportDocument", "export-pdf", "export-word"].includes(name)) return false;
     const command = this.commands.get(name);
     if (command) {
       const complete = (value) => {
         if (this.destroyed) return false;
-        this.notifyCommand(name, args, value, command);
+        this.notifyCommand(name, ["setPlaceholderValues", "previewPlaceholders", "mergePlaceholders", "previewRenderedTemplate"].includes(name) ? [] : args, value, command);
         return value;
       };
       const result = command.handler(...args);
-      return typeof result?.then === "function" ? result.then(complete) : complete(result);
+      if (typeof result?.then !== "function") return complete(result);
+      return result.then(complete, error => {
+        if (command.plugin === "export") this.announce("Export failed. Check the document and export limits.");
+        throw error;
+      });
     }
 
     const plugin = this.plugins.get(name);
@@ -2125,9 +2153,14 @@ class EditraCore {
     if (typeof this.options.onCommand === "function") {
       this.options.onCommand(detail);
     }
-    if (result !== false) {
+    if (name === "previewRenderedTemplate") {
+      this.announce(result === true ? "Read-only preview ready. Press Escape to close." : "Preview unavailable. Check the template and data.");
+    } else if (command.plugin === "export" && result?.format) {
+      this.announce(`${result.format.toUpperCase()} export ready.`);
+    } else if (result !== false) {
+      const label = command.plugin === "table" ? name.replace(/[A-Z]/g, letter => " " + letter.toLowerCase()) : name;
       this.announce(
-        this.translate(`announcement.${name}`, `${name} applied`),
+        this.translate(`announcement.${name}`, `${label} applied`),
       );
     }
   }
@@ -2200,7 +2233,11 @@ class EditraCore {
     return result;
   }
 
+  #inputKey = Symbol("document-input");
+
   #queueEdit(key = Symbol("edit")) {
+    // Inputs after this command must follow its callback in the frame queue.
+    if (this.pendingTasks.has(this.#inputKey)) this.#inputKey = Symbol("document-input");
     // Preserve each change payload when multiple commands finish in one frame.
     const html = this.serializeHTML();
     const text = this.editor.textContent ?? "";
@@ -2210,6 +2247,7 @@ class EditraCore {
 
   /** Native commands can synchronously fire input. Only their caller commits. */
   execCommand(command, value = null) {
+    if (this.placeholderView) return false;
     if (this.nativeCommandActive || !this.activeRange(true)) return false;
     this.#historyBoundary();
     if (command.toLowerCase() === "inserthtml") {
@@ -2637,6 +2675,7 @@ class EditraCore {
 
   /** Moves the selected object by keyboard while preserving a valid DOM order. */
   moveSelectedObject(direction) {
+    if (this.placeholderView) return false;
     const object = this.selectedObject;
     if (!object?.isConnected || !this.editor.contains(object)) return false;
     if (object.matches('.editra-media-frame[data-editra-media]')) {
@@ -2678,9 +2717,11 @@ class EditraCore {
       sibling = backwards ? anchor.previousSibling : anchor.nextSibling;
     }
     if (!sibling) return false;
+    if (object.hasAttribute("data-editra-placeholder") && anchor !== object) return false;
     if (backwards) sibling.before(object);
     else sibling.after(object);
     this.selectObject(object);
+    if (object.hasAttribute("data-editra-placeholder")) return this.commitEdit();
     this.recordHistory();
     this.scheduleUpdate("object-move", () => {
       this.emitChange();
@@ -2691,7 +2732,9 @@ class EditraCore {
 
   /** Inserts a dragged object at a resolved block or caret position. */
   placeDraggedObject(object, placement, range = null, pointerX = null) {
-    if (!object?.isConnected || !placement?.target) return false;
+    if (this.placeholderView || !object?.isConnected || !placement?.target) return false;
+    if (object.hasAttribute("data-editra-placeholder") &&
+        (!this.editor.contains(placement.target) || (range && !this.isRangeInside(range)))) return false;
     if (
       object.matches(
         ".editra-media-frame, .editra-table-frame, .editra-page-break, .editra-horizontal-line, .editra-table-of-contents",
@@ -2726,6 +2769,7 @@ class EditraCore {
       object.style.marginRight = "0";
     }
     this.selectObject(object);
+    if (object.hasAttribute("data-editra-placeholder")) return this.commitEdit();
     this.recordHistory();
     this.scheduleUpdate("object-move", () => {
       this.emitChange();
@@ -3043,8 +3087,17 @@ class EditraCore {
 
   /** Deletes the selected object and creates a safe caret destination. */
   deleteSelectedObject() {
+    if (this.placeholderView) return false;
     const target = this.selectedObject;
     if (!target?.isConnected || !this.editor.contains(target)) return false;
+    if (target.hasAttribute("data-editra-placeholder")) {
+      const parent = target.parentElement;
+      const offset = [...parent.childNodes].indexOf(target);
+      this.clearObjectSelection();
+      target.remove();
+      this.placeCaret(parent, offset);
+      return this.commitEdit();
+    }
     const paragraph = document.createElement("p");
     paragraph.append(document.createElement("br"));
     target.before(paragraph);
@@ -3052,6 +3105,370 @@ class EditraCore {
     this.clearObjectSelection();
     this.placeCaret(paragraph);
     return this.commitEdit();
+  }
+
+  #fieldValues = Object.create(null);
+  #viewValues = null;
+  #previewMarkup = null;
+  #previewTemplate = null;
+
+  #fields(root = this.editor) {
+    return [...root.querySelectorAll("[data-editra-placeholder]")];
+  }
+
+  getPlaceholders() {
+    return this.#fields().map(global.EditraDocumentSchema.fields.readField).filter(Boolean);
+  }
+
+  insertPlaceholder(options) { return this.executeCommand("insertPlaceholder", options); }
+  editPlaceholder(key, patch) { return this.executeCommand("editPlaceholder", key, patch); }
+  setPlaceholderValue(key, value) {
+    return typeof key === "string" && this.setPlaceholderValues({ [key]: value });
+  }
+  setPlaceholderValues(values) { return this.executeCommand("setPlaceholderValues", values); }
+  previewPlaceholders(values) { return this.executeCommand("previewPlaceholders", values); }
+  previewRenderedTemplate(data) { return this.executeCommand("previewRenderedTemplate", data); }
+
+  #previewRenderedTemplate(data) {
+    if (this.pluginLoads.has("table") || this.placeholderView || this.editor.inert || this.editor.hidden || this.state.codeView ||
+        this.pendingCode != null || this.editor.contentEditable !== "true") return false;
+    const result = this.#renderRecord(this.editor, data);
+    if (!result.valid) return result;
+    const view = this.editor.cloneNode(false);
+    const body = this.security.parseHTML(result.html).body;
+    while (body.firstChild) view.append(body.firstChild);
+    this.security.restoreDeferredStyles(view);
+    if (view.querySelector("[data-editra-placeholder],[data-editra-repeat-row]")) return false;
+    return this.#mountPreview(view, "preview", null);
+  }
+  mergePlaceholders(values) { return this.executeCommand("mergePlaceholders", values); }
+  exitPreviewMode() { return this.executeCommand("exitPreviewMode"); }
+
+  #writePlaceholder(options, key, target) {
+    const { metadata, writeField, readField } = global.EditraDocumentSchema.fields;
+    if (!options || typeof options !== "object" || Array.isArray(options) ||
+        this.state.codeView || this.editor.contentEditable !== "true") return false;
+    if (key === undefined) {
+      const field = metadata(options);
+      if (!field) return false;
+      const node = document.createElement("span");
+      writeField(node, field);
+      return !!this.insertNode(node);
+    }
+    if (target && (!(target instanceof HTMLElement) || !this.editor.contains(target) ||
+        target.dataset.editraPlaceholder !== key)) return false;
+    const scope = target?.closest("tr[data-editra-repeat-row]");
+    const targets = this.#fields().filter((node) => node.dataset.editraPlaceholder === key &&
+      (!target || node.closest("tr[data-editra-repeat-row]") === scope));
+    if (!targets.length || targets.some((node) => node.parentElement.closest('[contenteditable="false"]'))) return false;
+    const updates = targets.map((node) => {
+      const current = readField(node);
+      if (!current) return null;
+      if (options.type && current.type !== options.type) {
+        delete current.allowedValues;
+        delete current.format;
+      }
+      return metadata({ ...current, ...options });
+    });
+    if (updates.some((field) => !field)) return false;
+    targets.forEach((node, index) => writeField(node, updates[index]));
+    delete this.#fieldValues[key];
+    return this.commitEdit();
+  }
+
+  #resolveFields(values = {}, partial = false) {
+    const { readField, formatValue } = global.EditraDocumentSchema.fields;
+    const errors = new Set();
+    const known = new Set();
+    if (!values || typeof values !== "object" || Array.isArray(values) ||
+        ![null, Object.prototype].includes(Object.getPrototypeOf(values))) {
+      return { valid: false, errors: ["Invalid values"] };
+    }
+    const resolved = { ...this.#fieldValues, ...values };
+    let length = 0;
+    const output = this.#fields().map((node) => {
+      if (length > this.security.config.maxDocumentBytes) return "";
+      const field = readField(node);
+      if (!field) {
+        errors.add("Invalid placeholder");
+        return "";
+      }
+      const { key } = field;
+      known.add(key);
+      const supplied = Object.hasOwn(resolved, key);
+      if (field.readOnly || node.parentElement.closest('[contenteditable="false"]')) {
+        if (supplied) errors.add(key);
+        return node.textContent;
+      }
+      const value = supplied ? resolved[key] : field.defaultValue ?? field.fallback;
+      if (value === undefined && !supplied && (!field.required || partial)) return "";
+      const text = formatValue(field, value);
+      if (text === null) errors.add(key);
+      length += text?.length || 0;
+      return field.hidden ? "" : text;
+    });
+    if (length > this.security.config.maxDocumentBytes) errors.add("Merged document too large");
+    for (const key of Object.keys(values)) if (!known.has(key)) errors.add("Unknown placeholder");
+    return { valid: !errors.size, errors: [...errors], output, resolved };
+  }
+
+  validatePlaceholders(values) {
+    const { valid, errors } = this.#resolveFields(values);
+    return { valid, errors };
+  }
+
+  /** Ordered, independent results. Never mount a preview or dispatch a download. */
+  async renderTemplateBatch(records, options = {}) {
+    const fail = (code, path) => ({ valid: false, errors: [{ code, path }] });
+    const reject = (code, path) => {
+      this.announce("Batch unavailable. Check the template, data and limits.");
+      return { ...fail(code, path), results: [] };
+    };
+    if (!Array.isArray(records)) return reject("invalid-batch", "records");
+    if (!records.length) return reject("empty-batch", "records");
+    if (records.length > 100) return reject("batch-limit", "records");
+    if (!options || typeof options !== "object" || Array.isArray(options) ||
+        ![undefined, "html", "docx"].includes(options.format)) return reject("invalid-format", "options.format");
+    if (this.destroyed || this.state.codeView || this.pendingCode != null) return reject("unavailable", "template");
+    const count = records.length;
+    const format = options.format ?? "html";
+    const paginated = options.paginated === true;
+    if (options.paginated !== undefined && typeof options.paginated !== "boolean") return reject("invalid-input", "options.paginated");
+    if (!this.security.permitCommand("renderTemplateBatch")) return reject("command-limit", "records");
+    try { this.security.assertDOM(this.editor); }
+    catch { return reject("resource-limit", "template"); }
+    // Layout and table hydration may update the live DOM between DOCX exports.
+    const template = this.editor.cloneNode(true);
+    const results = [];
+    let remaining = this.security.config.maxDocumentBytes;
+    let nodesLeft = this.security.config.maxNodes;
+    const generate = async (record) => {
+      if (this.destroyed) return fail("unavailable", "template");
+      const rendered = this.#renderRecord(template, record);
+      if (rendered.errors[0]?.code === "resource-limit") remaining = 0;
+      if (!rendered.valid) return rendered;
+      const body = this.security.parseHTML(rendered.html).body;
+      nodesLeft -= this.security.assertDOM(body);
+      if (nodesLeft < 0) return fail("batch-limit", "document");
+      if (body.querySelector("[data-editra-placeholder],[data-editra-repeat-row]")) {
+        return fail("unresolved-field", "document");
+      }
+      if (format === "html" && !paginated) return { ...rendered, format };
+      const plugin = await this.ensurePlugin("export");
+      if (!plugin?.action?.renderDocument) return fail("export-unavailable", "document");
+      const output = await plugin.action.renderDocument(this, rendered.html, format);
+      return { valid: true, ...output, errors: [] };
+    };
+    for (let index = 0; index < count; index++) {
+      if (remaining <= 0 || nodesLeft <= 0) {
+        results.push(fail("batch-limit", "document"));
+        continue;
+      }
+      try {
+        const result = await generate(records[index]);
+        const size = !result.valid ? 0 : result.blob?.size ?? new Blob([result.html]).size;
+        if (size > remaining) {
+          remaining = 0;
+          results.push(fail("batch-limit", "document"));
+        }
+        else {
+          remaining -= size;
+          results.push(result);
+        }
+      } catch (error) {
+        results.push(fail(error instanceof RangeError ? "resource-limit" : "generation-failed", "document"));
+      }
+    }
+    const completed = results.filter(result => result.valid).length;
+    this.announce(`Batch complete. ${completed} of ${count} documents generated.`);
+    return { valid: completed === count, results, errors: [] };
+  }
+
+  /** Render one record and one repeated table row without editing the template. */
+  renderTemplate(data) {
+    if (!this.security.permitCommand("renderTemplate")) return { valid: false, errors: [{ code: "command-limit", path: "data" }] };
+    return this.#renderRecord(this.editor, data);
+  }
+
+  #renderRecord(template, data) {
+    try {
+      this.security.assertDOM(template);
+      return this.#expandTemplate(template, data);
+    } catch (error) {
+      return { valid: false, errors: [{ code: error instanceof RangeError ? "resource-limit" : "invalid-input", path: "data" }] };
+    }
+  }
+
+  #expandTemplate(template, data) {
+    const fail = (code, path) => ({ valid: false, errors: [{ code, path }] });
+    const plain = (value) => value && typeof value === "object" && !Array.isArray(value) &&
+      [null, Object.prototype].includes(Object.getPrototypeOf(value));
+    if (!plain(data) || !plain(data.fields) || !plain(data.rows)) return fail("invalid-input", "data");
+    if (!this.security.config.enabled || !this.security.config.sanitize) return fail("sanitizer-unavailable", "template");
+    const clone = template.cloneNode(true);
+    clone.querySelectorAll("[data-editra-flow-spacer],[data-editra-repeated-header]").forEach(node => node.remove());
+    const marked = [...clone.querySelectorAll("tr[data-editra-repeat-row]")];
+    if (marked.length !== 1 || clone.querySelectorAll("[data-editra-repeat-row]").length !== 1) {
+      return fail("invalid-section", "template");
+    }
+    const row = marked[0];
+    const table = row.closest("table");
+    if (!table) return fail("invalid-section", "template");
+    table.dataset.editraGeneratedRows = "true";
+    // Table hydration defaults to allowing splits. Require an explicit choice for generated rows.
+    const allowSplit = row.dataset.editraAllowRowSplitting ??
+      (table.dataset.editraExplicitRowSplitting !== "false" && table.dataset.editraAllowRowSplitting);
+    table.dataset.editraAllowRowSplitting = String(allowSplit === "true");
+    const section = row.getAttribute("data-editra-repeat-row");
+    if (!global.EditraDocumentSchema.fields.metadata({ key: section }) ||
+        Object.keys(data.rows).length !== 1 || !Object.hasOwn(data.rows, section)) {
+      return fail("invalid-section", "rows");
+    }
+    const items = data.rows[section];
+    if (!Array.isArray(items) || !items.length) return fail("empty-rows", `rows.${section}`);
+    const countNodes = (root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
+      let count = 1;
+      while (walker.nextNode()) count += 1;
+      return count;
+    };
+    const templateNodeCount = countNodes(clone);
+    const rowNodeCount = countNodes(row);
+    const renderedNodeCount =
+      templateNodeCount - rowNodeCount + rowNodeCount * items.length;
+    if (!Number.isSafeInteger(renderedNodeCount) ||
+        renderedNodeCount > this.security.config.maxNodes) {
+      return fail("node-limit", `rows.${section}`);
+    }
+    const { readField, formatValue } = global.EditraDocumentSchema.fields;
+    const render = (root, values, path) => {
+      const seen = new Map();
+      for (const node of root.querySelectorAll("[data-editra-placeholder]")) {
+        const field = readField(node);
+        if (!field) return { code: "invalid-field", path };
+        const prior = seen.get(field.key);
+        if (prior && JSON.stringify(prior) !== JSON.stringify(field)) return { code: "conflicting-field", path: `${path}.${field.key}` };
+        seen.set(field.key, field);
+        const supplied = Object.hasOwn(values, field.key);
+        if (field.readOnly || node.parentElement?.closest('[contenteditable="false"]')) {
+          if (supplied) return { code: "read-only-field", path: `${path}.${field.key}` };
+          continue;
+        }
+        const value = supplied ? values[field.key] : field.defaultValue ?? field.fallback;
+        if (value === undefined && !field.required) { node.replaceWith(document.createTextNode("")); continue; }
+        const text = formatValue(field, value);
+        if (text === null) return { code: supplied ? "invalid-value" : "missing-value", path: `${path}.${field.key}` };
+        node.replaceWith(document.createTextNode(field.hidden ? "" : text));
+      }
+      for (const key of Object.keys(values)) {
+        if (!seen.has(key)) return { code: "unknown-field", path };
+      }
+      return null;
+    };
+    const outside = [...clone.querySelectorAll("[data-editra-placeholder]")].filter(node => !row.contains(node));
+    const outsideRoot = document.createElement("div");
+    for (const node of outside) outsideRoot.append(node.cloneNode(true));
+    const outsideError = render(outsideRoot, data.fields, "fields");
+    if (outsideError) return { valid: false, errors: [outsideError] };
+    outside.forEach((node, index) => { node.replaceWith(document.createTextNode(outsideRoot.childNodes[index].textContent)); });
+    const replacement = document.createDocumentFragment();
+    const encoder = new TextEncoder();
+    let bytesLeft = this.security.config.maxDocumentBytes;
+    for (let index = 0; index < items.length; index++) {
+      if (!plain(items[index])) return fail("invalid-item", `rows.${section}[${index}]`);
+      const copy = row.cloneNode(true);
+      copy.removeAttribute("data-editra-repeat-row");
+      const error = render(copy, items[index], `rows.${section}[${index}]`);
+      if (error) return { valid: false, errors: [error] };
+      bytesLeft -= encoder.encode(copy.outerHTML).byteLength;
+      if (bytesLeft < 0) return fail("resource-limit", "document");
+      replacement.append(copy);
+    }
+    row.replaceWith(replacement);
+    try {
+      const html = this.sanitizeHTML(this.documentSchema.contract.normalize(clone).innerHTML, { kind: "template render" });
+      this.security.assertSize(html, "generated document");
+      this.security.assertDOM(this.security.parseHTML(html).body);
+      return { valid: true, html, errors: [] };
+    } catch (error) {
+      if (error instanceof RangeError) return fail("resource-limit", "document");
+      if (error instanceof TypeError) return fail("invalid-document", "document");
+      throw error;
+    }
+  }
+
+  // The template remains the sole source for persistence, history and collaboration.
+  #showFields(values, mode) {
+    if (this.editor.inert || this.editor.hidden || !this.#fields().length || this.state.codeView || this.pendingCode != null ||
+        this.editor.contentEditable !== "true") return false;
+    const result = this.#resolveFields(values);
+    if (!result.valid) return false;
+    const view = this.editor.cloneNode(true);
+    this.#fields(view).forEach((node, i) => node.replaceWith(document.createTextNode(result.output[i])));
+    return this.#mountPreview(view, mode, structuredClone(result.resolved));
+  }
+
+  #mountPreview(view, mode, values) {
+    view.removeAttribute("id");
+    view.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+    view.contentEditable = "false";
+    view.setAttribute("aria-readonly", "true");
+    view.querySelectorAll("[contenteditable]").forEach((node) => node.contentEditable = "false");
+    view.querySelectorAll("button,input,select,textarea").forEach((node) => node.disabled = true);
+    view.querySelectorAll("[name]").forEach((node) => node.removeAttribute("name"));
+    view.dataset.editraView = mode;
+    const rendered = values === null;
+    const transferFocus = rendered && this.editor.contains(document.activeElement);
+    if (rendered) {
+      view.tabIndex = 0;
+      view.setAttribute("aria-label", "Generated document preview");
+      view.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
+        event.preventDefault();
+        this.exitPreviewMode();
+      });
+    }
+    this.security.assertSize(view.innerHTML, "merged document");
+    this.#previewTemplate = this.editor.innerHTML;
+    this.#previewMarkup = view.innerHTML;
+    this.#viewValues = values;
+    this.placeholderView = view;
+    this.editor.after(view);
+    this.editor.hidden = true;
+    this.editor.inert = true;
+    this.state.placeholderMode = mode;
+    if (transferFocus) view.focus({ preventScroll: true });
+    this.emitState();
+    return true;
+  }
+
+  #closeFields(destroying = false) {
+    if (!this.placeholderView) return false;
+    const restoreFocus = this.placeholderView.contains(document.activeElement);
+    this.placeholderView.remove();
+    this.#previewTemplate = this.#previewMarkup = null;
+    this.placeholderView = this.#viewValues = null;
+    this.editor.hidden = this.editor.inert = false;
+    delete this.state.placeholderMode;
+    if (destroying) return true;
+    if (restoreFocus) this.editor.focus({ preventScroll: true });
+    this.refreshPageLayout();
+    this.emitState();
+    return true;
+  }
+
+  /** Fail closed on tampered metadata, values or a changed template before export. */
+  _placeholderExportSurface() {
+    const nodes = this.#fields();
+    if (nodes.some((node) => !global.EditraDocumentSchema.fields.readField(node))) {
+      throw new Error("Invalid placeholder metadata");
+    }
+    if (!this.placeholderView) return this.editor;
+    const validFields = this.#viewValues === null || this.#resolveFields(this.#viewValues).valid;
+    if (!validFields || !this.placeholderView.isConnected || this.placeholderView.contentEditable !== "false" ||
+        this.editor.innerHTML !== this.#previewTemplate ||
+        this.placeholderView.innerHTML !== this.#previewMarkup) throw new Error("Stale placeholder preview");
+    return this.placeholderView;
   }
 
   /** Inserts a DOM node at the restored selection and records the change. */
@@ -3161,6 +3578,7 @@ class EditraCore {
       if (inserted) close();
     };
     const handleOutside = (event) => {
+      if (this.toolbar?.popup?.panel === dialog) return;
       if (!dialog.contains(event.target) && event.target !== trigger) close();
     };
     const handleKeydown = (event) => {
@@ -3311,6 +3729,13 @@ class EditraCore {
 
   /** Capture the pre-edit caret only at a group boundary. */
   handleBeforeInput(event) {
+    const protectedNode = (node) =>
+      (node instanceof Element ? node : node?.parentElement)?.closest("[data-editra-placeholder]");
+    const selection = global.getSelection();
+    if (this.placeholderView || protectedNode(selection?.anchorNode) || protectedNode(selection?.focusNode)) {
+      event.preventDefault();
+      return;
+    }
     if (this.nativeCommandActive) return;
     if (event.inputType !== "insertText" || !this.#continuesTyping()) {
       this.#historyBoundary();
@@ -3343,7 +3768,13 @@ class EditraCore {
       node: caret.startContainer, offset: caret.startOffset, time: performance.now(),
       key: previous?.key ?? Symbol("typing"),
     } : null;
-    if (this.recordHistory(false, group)) this.#queueEdit(group?.key);
+    if (this.recordHistory(false, group)) {
+      // Retain the pre-command DOM, but normalize only the last input in this frame.
+      const snapshot = this.editor.cloneNode(true);
+      this.scheduleUpdate(this.#inputKey, () =>
+        this.emitChange(this.#serializeClone(snapshot), snapshot.textContent ?? ""));
+      this.scheduleUpdate("page-layout", () => this.refreshPageLayout());
+    }
   }
 
   #validateEditSize() {
@@ -3455,6 +3886,7 @@ class EditraCore {
     trial.setEnd(counterpart(saved.endContainer), saved.endOffset);
     trial.deleteContents();
     trial.insertNode(content.cloneNode(true));
+    if (copy.querySelectorAll("[data-editra-repeat-row]").length > 1) return null;
     try {
       this.security.sanitize(copy.innerHTML, { kind: "pasted document" });
     } catch (error) {
@@ -3469,10 +3901,12 @@ class EditraCore {
    * Never restore a range or delete content until an insertion has been accepted.
    */
   pasteContent({ html, text, files = [] }, saved = this.#pasteRange()) {
+    if (this.placeholderView) return false;
     if (!this.isRangeInside(saved)) return false;
     const clean = this.#safePasteHTML(html, true);
     if (String(clean).trim()) {
       const fragment = saved.createContextualFragment(clean);
+      this.plugins.get("paste")?.action?.normalizeLists?.(fragment);
       this.documentSchema.contract.normalizeDOM(fragment);
       fragment.querySelectorAll("img:not([src]),iframe:not([src])").forEach(node => node.remove());
       const media = fragment.querySelector(
@@ -3501,6 +3935,10 @@ class EditraCore {
       } catch (error) {
         if (error instanceof RangeError) return false;
         throw error;
+      }
+      if (rich && this.plugins.has("lists") && !this.containingBlock(saved, "pre,code")) {
+        const list = this.plugins.get("paste").action?.listHTML?.(text);
+        if (list) return this.pasteContent({ html: list }, saved);
       }
       if (!this.#preparePaste(saved, document.createTextNode(text))) return false;
       return this.execCommand("insertText", text);
@@ -3531,6 +3969,11 @@ class EditraCore {
   /** Handles object movement/deletion and core keyboard shortcuts. */
   handleKeydown(event) {
     const focusedMovable = this.draggableObject(event.target);
+    if (event.target.matches?.("span[data-editra-placeholder]") &&
+        ["Enter", " ", "Backspace", "Delete"].includes(event.key)) {
+      event.preventDefault();
+      if (!this.selectObject(event.target)) return;
+    }
     if (
       (this.selectedObject?.isConnected || focusedMovable) &&
       event.altKey &&
@@ -3551,7 +3994,8 @@ class EditraCore {
     ) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      this.deleteSelectedObject();
+      if (this.selectedObject.hasAttribute("data-editra-placeholder")) this.executeCommand("deleteSelectedObject");
+      else this.deleteSelectedObject();
       return;
     }
     const modifier = event.ctrlKey || event.metaKey;
@@ -3631,7 +4075,8 @@ class EditraCore {
 
   /** Restores textarea-backed content after its containing form resets. */
   handleFormReset() {
-    setTimeout(() => {
+    clearTimeout(this.formResetTimer);
+    this.formResetTimer = setTimeout(() => {
       if (!this.destroyed && this.host instanceof HTMLTextAreaElement) {
         this.setCode(this.host.value);
       }
@@ -3718,6 +4163,7 @@ class EditraCore {
   }
 
   focusForCommand() {
+    if (this.placeholderView) return false;
     if (this.destroyed || (this.selection && !this.restoreSelection())) return false;
     if (global.getSelection()?.rangeCount && !this.activeRange(true)) return false;
     this.editor.focus({ preventScroll: true });
@@ -3726,6 +4172,7 @@ class EditraCore {
 
   /** Never substitute another live selection for a failed restoration. */
   commandRange(saved = this.selection, allowInitialCaret = false) {
+    if (this.placeholderView) return null;
     if (allowInitialCaret && !saved && !this.selection && !global.getSelection()?.rangeCount) {
       this.placeCaretAtEnd();
     }
@@ -3826,6 +4273,10 @@ class EditraCore {
    */
   recordHistory(force = false, group = null) {
     if (this.destroyed) return false;
+    if (Object.keys(this.#fieldValues).length) {
+      const keys = new Set(this.getPlaceholders().map((field) => field.key));
+      for (const key of Object.keys(this.#fieldValues)) if (!keys.has(key)) delete this.#fieldValues[key];
+    }
     const merge = group && group.key === this.typingGroup?.key;
     const html = this.editor.innerHTML;
     if (!force && this.history[this.historyIndex] === html) {
@@ -3868,6 +4319,7 @@ class EditraCore {
 
   /** Validate before changing either the live document or the history cursor. */
   restoreHistory(index = this.historyIndex) {
+    if (this.placeholderView) return false;
     if (this.destroyed || !this.editor.isConnected) return false;
     this.typingGroup = null;
     const snapshot = this.history[index];
@@ -3882,6 +4334,7 @@ class EditraCore {
     if (snapshot.trim() && !String(trustedHTML).trim()) return false;
     this.editor.innerHTML = trustedHTML;
     this.historyIndex = index;
+    this.#fieldValues = Object.create(null);
     this.selection = null;
     this.selectedObject = null;
     this.security.restoreDeferredStyles(this.editor);
@@ -3915,7 +4368,10 @@ class EditraCore {
       this.frameId = null;
       const tasks = [...this.pendingTasks.values()];
       this.pendingTasks.clear();
-      tasks.forEach((queuedTask) => queuedTask());
+      for (const queuedTask of tasks) {
+        if (this.destroyed) break;
+        queuedTask();
+      }
     });
   }
 
@@ -4251,7 +4707,10 @@ class EditraCore {
    * @returns {string} Sanitized HTML suitable for persistence.
    */
   serializeHTML() {
-    const clone = this.editor.cloneNode(true);
+    return this.#serializeClone(this.editor.cloneNode(true));
+  }
+
+  #serializeClone(clone) {
     clone
       .querySelectorAll(
         ".editra-resize-handle, [data-editra-table-handle], [data-editra-ui]",
@@ -4399,6 +4858,8 @@ class EditraCore {
    */
   setHTML(html) {
     if (this.destroyed) return;
+    if (this.placeholderView) return this;
+    this.#fieldValues = Object.create(null);
     const code = String(
       this.sanitizeHTML(html, {
         trusted: false,
@@ -4430,6 +4891,8 @@ class EditraCore {
   /** Replaces source HTML while keeping an active code view synchronized. */
   setCode(html) {
     if (this.destroyed) return;
+    if (this.placeholderView) return this;
+    this.#fieldValues = Object.create(null);
     const code = String(
       this.sanitizeHTML(html, {
         trusted: false,
@@ -4500,6 +4963,8 @@ class EditraCore {
    */
   destroy() {
     if (this.destroyed) return;
+    this.#closeFields(true);
+    this.#fieldValues = Object.create(null);
     if (this.host instanceof HTMLTextAreaElement) {
       this.host.value = this.getCode();
     }
@@ -4519,6 +4984,7 @@ class EditraCore {
     this.editor.removeEventListener("blur", this.handleBlur);
     this.host.form?.removeEventListener("reset", this.handleFormReset);
     document.removeEventListener("selectionchange", this.handleSelectionChange);
+    clearTimeout(this.formResetTimer);
     this.mediaObserver?.disconnect();
     this.pageResizeObserver?.disconnect();
     this.activeResizeCleanup?.();

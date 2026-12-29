@@ -1,5 +1,19 @@
 # Editra Roadmap
 
+## Document template prototype
+
+The [invoice and report demo](../examples/document-templates.html) exercises one repeating table row,
+read-only preview and separate HTML or DOCX files per record. This is an evaluation prototype.
+Production suitability and customer demand remain unvalidated.
+
+- One section per template. Nested repeats, conditional sections and batch printing are outside this prototype.
+- Use ordinary table body rows. Merged cells spanning rows can prevent automatic table segmentation.
+  A row and heading too tall for a printable page may be rejected when splitting is disabled.
+- Browser print and PDF results depend on fonts, browser and print settings. Microsoft Word may repaginate DOCX.
+- The host supplies formulas, taxes, grading, rank and other business decisions. It owns authorization,
+  validation, approvals, storage and delivery. Review the [security limits](./API_REFERENCE.md#repeated-row-templates)
+  before evaluating real workflows.
+
 ## Planned
 
 - Standards-based Clipboard API enhancements.

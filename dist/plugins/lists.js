@@ -30,15 +30,8 @@
     return new Promise((resolve) => requestAnimationFrame(resolve));
   }
 
-  function commit(core) {
-    core.captureSelection();
-    core.recordHistory();
-    core.scheduleUpdate("lists-change", () => core.emitChange());
-    return true;
-  }
-
   function createListFromBlocks(tagName, blocks) {
-    if (!blocks.length) return null;
+    if (!blocks.length || blocks.some(block => block.parentElement !== blocks[0].parentElement)) return null;
     const list = document.createElement(tagName.toLowerCase());
     const firstBlock = blocks[0];
     firstBlock.before(list);
@@ -78,12 +71,7 @@
       ? container
       : container.querySelector?.("li,p") || container;
     if (!target) return;
-    const nextRange = document.createRange();
-    nextRange.selectNodeContents(target);
-    nextRange.collapse(false);
-    selection.removeAllRanges();
-    selection.addRange(nextRange);
-    core.selection = nextRange.cloneRange();
+    core.placeCaret(target, target.childNodes.length);
   }
 
   function replaceListType(list, tagName) {
@@ -107,31 +95,46 @@
     return true;
   }
 
+  function clearTodo(list) {
+    if (!list.classList.contains("editra-todo-list")) return;
+    list.classList.remove("editra-todo-list");
+    for (const item of list.children) {
+      item.classList.remove("editra-todo-item", "is-complete");
+      item.querySelector(':scope > input[type="checkbox"]')?.remove();
+    }
+  }
+
   function removeList(list) {
+    clearTodo(list);
     const fragment = document.createDocumentFragment();
-    const paragraphs = [];
-    [...list.children].forEach((item) => {
-      if (item.tagName !== "LI") return;
-      const directBlock = [...item.children].find((child) =>
-        child.matches(LIST_BLOCK_SELECTOR),
-      );
-      if (directBlock) {
-        paragraphs.push(directBlock);
-        fragment.append(directBlock);
-        // Retain any nested list that was created with Increase Indent.
-        [...item.children]
-          .filter((child) => child.matches("ul,ol"))
-          .forEach((nested) => fragment.append(nested));
-        return;
+    for (const item of [...list.children]) {
+      let paragraph;
+      for (const child of [...item.childNodes]) {
+        if (!paragraph && child.nodeType === Node.TEXT_NODE && !child.textContent.trim()) continue;
+        if (child.matches?.(LIST_BLOCK_SELECTOR + ",ul,ol,table,figure,section")) {
+          fragment.append(child);
+          paragraph = null;
+        } else {
+          if (!paragraph) {
+            paragraph = document.createElement("p");
+            fragment.append(paragraph);
+          }
+          paragraph.append(child);
+        }
       }
-      const paragraph = document.createElement("p");
-      paragraph.append(...item.childNodes);
-      if (!paragraph.hasChildNodes()) paragraph.append(document.createElement("br"));
-      paragraphs.push(paragraph);
-      fragment.append(paragraph);
-    });
+    }
+    const first = fragment.firstElementChild;
     list.replaceWith(fragment);
-    return paragraphs[0] || null;
+    return first;
+  }
+
+  function insideScope(core, range, anchor) {
+    const scope = listScope(core, anchor);
+    if (!scope.contains(range.commonAncestorContainer)) return false;
+    if ([...scope.querySelectorAll("table")].some(table => range.intersectsNode(table))) return false;
+    const list = anchor?.closest("ul,ol");
+    if (list) return scope.contains(list) && list.contains(range.commonAncestorContainer);
+    return ![...scope.querySelectorAll("ul,ol")].some(item => range.intersectsNode(item));
   }
 
   /**
@@ -171,6 +174,51 @@
     return promoted;
   }
 
+  /**
+   * Browsers differ in whether a table cell's first line is a text node or a
+   * block. Build the complete direct-child target set for list conversion so
+   * Firefox cannot leave the first line outside the selected cell list.
+   */
+  function promoteTableCellContent(container, range) {
+    if (!container.matches?.("td,th")) return [];
+    const promoted = [];
+    let paragraph = null;
+    [...container.childNodes].forEach((node) => {
+      let selected = false;
+      try {
+        selected = range.intersectsNode(node);
+      } catch {
+        selected = false;
+      }
+      if (!selected) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!node.textContent.trim()) return;
+        if (!paragraph) {
+          paragraph = document.createElement("p");
+          node.before(paragraph);
+          promoted.push(paragraph);
+        }
+        paragraph.append(node);
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node.matches("br,span,b,strong,i,em,u,s,strike,sub,sup,a,mark,small,code")) {
+        if (!paragraph) {
+          paragraph = document.createElement("p");
+          node.before(paragraph);
+          promoted.push(paragraph);
+        }
+        paragraph.append(node);
+        return;
+      }
+      paragraph = null;
+      if (node.matches(LIST_BLOCK_SELECTOR) && node.parentElement === container) {
+        promoted.push(node);
+      }
+    });
+    return promoted;
+  }
+
   /** Keeps a list inside its active table cell instead of wrapping the table. */
   function listScope(core, anchor) {
     const cell = anchor?.closest?.("td,th");
@@ -178,8 +226,12 @@
   }
 
   function runListCommand(core, command, options = {}) {
-    core.restoreSelection();
-    core.editor.focus({ preventScroll: true });
+    const liveSelection = global.getSelection();
+    const liveRange = liveSelection?.rangeCount ? liveSelection.getRangeAt(0) : null;
+    if (core.isRangeInside(liveRange)) {
+      core.selection = core.snapshotRange(liveRange);
+    }
+    if (!core.focusForCommand()) return false;
     const tagName =
       command === "insertOrderedList"
         ? "OL"
@@ -195,37 +247,38 @@
       selection?.anchorNode?.nodeType === Node.ELEMENT_NODE
         ? selection.anchorNode
         : selection?.anchorNode?.parentElement;
-    const currentList = tagName ? anchor?.closest("ul,ol") : null;
-    if (!tagName || !range) {
-      commit(core);
-      return false;
-    }
+    if (!tagName || !core.isRangeInside(range)) return false;
+    const styles = tagName === "UL" ? BULLET_STYLES : NUMBER_STYLES;
+    if (requestedStyle && !Object.hasOwn(styles, requestedStyle.toLowerCase())) return false;
+    if (!insideScope(core, range, anchor)) return false;
+    const currentList = anchor?.closest("ul,ol");
 
     if (currentList && core.editor.contains(currentList)) {
+      const wasTodo = currentList.classList.contains("editra-todo-list");
+      clearTodo(currentList);
       const shouldRemove = currentList.tagName === tagName.toUpperCase();
-      if (shouldRemove && requestedStyle) {
+      if (shouldRemove && (requestedStyle || wasTodo)) {
         if (!applyListStyle(currentList, requestedStyle)) return false;
         normalizeFontSizeFormatting(currentList);
         placeCaret(core, selection, currentList);
-        commit(core);
-        return true;
+        return core.commitEdit();
       }
       if (shouldRemove) {
         const paragraph = removeList(currentList);
         if (paragraph) placeCaret(core, selection, paragraph);
-        commit(core);
-        return true;
+        return core.commitEdit();
       }
       const replacement = replaceListType(currentList, tagName);
+      if (tagName === "UL") { replacement.removeAttribute("start"); replacement.removeAttribute("reversed"); }
       applyListStyle(replacement, requestedStyle);
       normalizeFontSizeFormatting(replacement);
       placeCaret(core, selection, replacement);
-      commit(core);
-      return true;
+      return core.commitEdit();
     }
 
     const scope = listScope(core, anchor);
     const promotedBlocks = promoteSelectedRootInlineContent(scope, range);
+    const tableCellBlocks = promoteTableCellContent(scope, range);
     const blocks = [
       ...scope.querySelectorAll(LIST_BLOCK_SELECTOR),
     ].filter((block) => {
@@ -246,8 +299,8 @@
         return false;
       }
     });
-    const targets = blocks.length || promotedBlocks.length
-      ? [...new Set([...blocks, ...promotedBlocks])].sort((left, right) =>
+    const targets = blocks.length || promotedBlocks.length || tableCellBlocks.length
+      ? [...new Set([...blocks, ...promotedBlocks, ...tableCellBlocks])].sort((left, right) =>
           left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_PRECEDING
             ? 1
             : -1,
@@ -261,8 +314,7 @@
     applyListStyle(list, requestedStyle);
     normalizeFontSizeFormatting(list);
     placeCaret(core, selection, list);
-    commit(core);
-    return true;
+    return core.commitEdit();
   }
 
   // Converts selected blocks to a semantic unordered list, or toggles it off.
@@ -299,9 +351,8 @@
    * selected blocks. This is kept independent of deprecated execCommand
    * indent behavior so the toolbar works consistently in every browser.
    */
-  function changeIndent(core, direction) {
-    core.restoreSelection();
-    core.editor.focus({ preventScroll: true });
+  function changeIndent(core, direction, commit = true) {
+    if (!core.focusForCommand()) return false;
     const selection = global.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
     if (!range || !core.isRangeInside(range)) return false;
@@ -309,6 +360,7 @@
       range.startContainer.nodeType === Node.ELEMENT_NODE
         ? range.startContainer
         : range.startContainer.parentElement;
+    if (!insideScope(core, range, anchor)) return false;
     const listItem = anchor?.closest("li");
 
     if (listItem && core.editor.contains(listItem)) {
@@ -320,7 +372,9 @@
             (child) => child.tagName === list.tagName,
           );
           if (!nested) {
-            nested = document.createElement(list.tagName.toLowerCase());
+            nested = list.cloneNode(false);
+            nested.removeAttribute("id");
+            nested.removeAttribute("start");
             previous.append(nested);
           }
           nested.append(listItem);
@@ -330,6 +384,14 @@
       } else {
         const parentItem = list.parentElement;
         if (parentItem?.tagName === "LI") {
+          // Keep following siblings after the promoted item in reading order.
+          if (listItem.nextElementSibling) {
+            const tail = list.cloneNode(false);
+            tail.removeAttribute("id");
+            tail.removeAttribute("start");
+            while (listItem.nextElementSibling) tail.append(listItem.nextElementSibling);
+            listItem.append(tail);
+          }
           parentItem.after(listItem);
           if (!list.children.length) list.remove();
         } else if (!applyVisualIndent(list, direction)) {
@@ -337,7 +399,7 @@
         }
       }
       placeCaret(core, selection, listItem);
-      return commit(core);
+      return !commit || core.commitEdit();
     }
 
     // Contenteditable can leave the first typed line as raw text, especially
@@ -373,7 +435,7 @@
     });
     if (!changed) return false;
     placeCaret(core, selection, blocks.at(-1));
-    return commit(core);
+    return !commit || core.commitEdit();
   }
 
   function increaseIndent(core) {
@@ -385,29 +447,26 @@
   }
 
   function multilevelList(core, options = {}) {
-    core.restoreSelection();
+    if (!core.commandRange()) return false;
     const selection = global.getSelection();
     const node =
       selection?.anchorNode?.nodeType === Node.ELEMENT_NODE
         ? selection.anchorNode
         : selection?.anchorNode?.parentElement;
+    if (!insideScope(core, core.activeRange(), node)) return false;
     const listItem = node?.closest("li");
-    if (!listItem) {
-      bulletList(core);
-      return true;
-    }
+    if (!listItem) return bulletList(core);
     const levels = Math.min(8, Math.max(1, Number(options.levels) || 1));
     for (let index = 0; index < levels; index += 1) {
-      if (!increaseIndent(core)) break;
+      if (!changeIndent(core, 1, false)) return false;
     }
     listItem.closest("ul,ol")?.classList.add("editra-multilevel-list");
-    return commit(core);
+    return core.commitEdit();
   }
 
   async function todoList(core, options = {}) {
-    core.restoreSelection();
+    if (!core.commandRange()) return false;
     const selection = global.getSelection();
-    if (!selection?.rangeCount) return false;
     const range = selection.getRangeAt(0);
     if (!core.isRangeInside(range)) return false;
     const selectedText =
@@ -420,41 +479,45 @@
       range.startContainer.nodeType === Node.ELEMENT_NODE
         ? range.startContainer
         : range.startContainer.parentElement;
-    const selectedBlocks = [...core.editor.querySelectorAll(LIST_BLOCK_SELECTOR)]
-      .filter((block) => {
-        const selectedAncestor = block.parentElement?.closest(LIST_BLOCK_SELECTOR);
-        if (selectedAncestor && selectedAncestor !== core.editor) return false;
-        try {
-          return range.intersectsNode(block);
-        } catch {
-          return false;
-        }
+    if (!insideScope(core, range, anchor)) return false;
+    const scope = listScope(core, anchor);
+    const existing = anchor?.closest("ul,ol");
+    const selectedBlocks = existing ? [] : [...scope.querySelectorAll(LIST_BLOCK_SELECTOR)]
+      .filter(block => {
+        const parent = block.parentElement?.closest(LIST_BLOCK_SELECTOR);
+        return (!parent || parent === scope || !scope.contains(parent)) && range.intersectsNode(block);
       });
-    if (!selectedBlocks.length) {
-      const nearest = anchor?.closest(LIST_BLOCK_SELECTOR);
-      if (nearest && nearest !== core.editor && core.editor.contains(nearest)) {
-        selectedBlocks.push(nearest);
-      }
+    if (!existing && !selectedBlocks.length && scope !== core.editor) {
+      selectedBlocks.push(...promoteSelectedRootInlineContent(scope, range));
     }
 
     // Reuse semantic list conversion for selected blocks. Keeping the original
     // H1-H6 or paragraph inside each LI makes TODO + heading combinations valid.
-    if (selectedBlocks.length) {
-      const list = createListFromBlocks("ul", selectedBlocks);
-      list.className = "editra-todo-list";
+    if (existing || selectedBlocks.length) {
+      if (existing?.classList.contains("editra-todo-list")) {
+        clearTodo(existing);
+        return core.commitEdit();
+      }
+      const list = existing ? (existing.matches("ul") ? existing : replaceListType(existing, "ul"))
+        : createListFromBlocks("ul", selectedBlocks);
+      if (!list) return false;
+      list.removeAttribute("start");
+      list.style.removeProperty("list-style-type");
+      delete list.dataset.editraListStyle;
+      list.classList.add("editra-todo-list");
       [...list.children].forEach((item) => {
-        item.className = "editra-todo-item";
+        item.classList.add("editra-todo-item");
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.contentEditable = "false";
-        checkbox.tabIndex = -1;
+        checkbox.tabIndex = 0;
         checkbox.setAttribute("aria-label", `Mark ${item.textContent.trim() || "task"} complete`);
         item.prepend(checkbox);
       });
       const target = list.lastElementChild?.querySelector(LIST_BLOCK_SELECTOR) ||
         list.lastElementChild;
       if (target) placeCaret(core, selection, target);
-      return commit(core);
+      return core.commitEdit();
     }
 
     const list = document.createElement("ul");
@@ -467,7 +530,7 @@
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.contentEditable = "false";
-        checkbox.tabIndex = -1;
+        checkbox.tabIndex = 0;
         checkbox.setAttribute("aria-label", `Mark ${text} complete`);
         const content = document.createElement("span");
         content.textContent = text;
@@ -477,6 +540,7 @@
       list.append(fragment);
       if (start + 300 < items.length) await nextFrame();
     }
+    if (!core.isRangeInside(range)) return false;
     range.deleteContents();
     range.insertNode(list);
     const caret = document.createRange();
@@ -485,7 +549,7 @@
     selection.removeAllRanges();
     selection.addRange(caret);
     core.selection = caret.cloneRange();
-    return commit(core);
+    return core.commitEdit();
   }
 
   async function listsStressTest(core, options = {}) {
@@ -538,18 +602,18 @@
     });
 
     function handleChange(event) {
-      const checkbox = event.target.closest?.(".editra-todo-item input");
+      const checkbox = event.target.closest?.('.editra-todo-item > input[type="checkbox"]');
       if (!checkbox || !core.editor.contains(checkbox)) return;
       checkbox.closest(".editra-todo-item")?.classList.toggle(
         "is-complete",
         checkbox.checked,
       );
       checkbox.toggleAttribute("checked", checkbox.checked);
-      commit(core);
+      core.commitEdit();
     }
 
     function handleKeydown(event) {
-      if (event.key !== "Tab") return;
+      if (event.defaultPrevented || event.key !== "Tab" || event.target.matches("input")) return;
       const node =
         global.getSelection()?.anchorNode?.nodeType === Node.ELEMENT_NODE
           ? global.getSelection().anchorNode

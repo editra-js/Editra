@@ -41,6 +41,7 @@ const results = commands.map(([name, args]) => {
     outputSha256: crypto.createHash("sha256").update(output).digest("hex"),
     ...(execution.error ? { launchError: execution.error.message } : {}),
     outputTail: output.slice(-2000),
+    ...(status !== 0 ? { failureDetails: output.slice(-16000) } : {}),
   };
 });
 let commit = "unavailable";

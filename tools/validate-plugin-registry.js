@@ -7,7 +7,8 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const registryPath = path.join(root, "plugins", "registry.json");
 const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
-JSON.parse(fs.readFileSync(path.join(root, "plugins", "registry.schema.json"), "utf8"));
+const schema = JSON.parse(fs.readFileSync(path.join(root, "plugins", "registry.schema.json"), "utf8"));
+const fields = schema.$defs.plugin.properties;
 const errors = [];
 const ids = new Set();
 const versionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -35,12 +36,26 @@ for (const plugin of registry.plugins ?? []) {
       }
     }
   } else {
-    if (!/^sha256-[A-Za-z0-9+/]+={0,2}$/.test(plugin.integrity ?? "")) {
+    if (!new RegExp(fields.integrity.pattern).test(plugin.integrity ?? "")) {
       errors.push(`${plugin.id} has invalid integrity`);
       continue;
     }
-    if (!Array.isArray(plugin.permissions)) errors.push(`${plugin.id} permissions must be an array`);
+    const { permissions, allowedCommands = [] } = plugin;
+    if (!Array.isArray(permissions) || new Set(permissions).size !== permissions.length ||
+        permissions.some(item => !fields.permissions.items.enum.includes(item))) {
+      errors.push(`${plugin.id} invalid permissions`);
+    }
+    if (!Array.isArray(allowedCommands) || allowedCommands.length > fields.allowedCommands.maxItems ||
+        new Set(allowedCommands).size !== allowedCommands.length ||
+        allowedCommands.some(item => typeof item !== "string" || !item.trim() || item.length > fields.allowedCommands.items.maxLength)) {
+      errors.push(`${plugin.id} invalid allowedCommands`);
+    }
+    if (!plugin.entry || typeof plugin.entry !== "string") {
+      errors.push(`${plugin.id} missing entry`);
+      continue;
+    }
     const url = new URL(plugin.entry, "https://editra.local/");
+    if (url.protocol !== "https:" || url.username || url.password) errors.push(`${plugin.id} invalid entry URL`);
     if (url.origin === "https://editra.local") {
       const asset = path.resolve(root, url.pathname.slice(1));
       if (!asset.startsWith(root + path.sep) || !fs.existsSync(asset)) {

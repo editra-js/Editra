@@ -190,6 +190,7 @@
       if (!table.hasAttribute("data-editra-allow-row-splitting")) {
         table.dataset.editraAllowRowSplitting =
           String(rules.allowRowSplitting);
+        table.dataset.editraExplicitRowSplitting = "false";
       }
       if (!table.hasAttribute("data-editra-keep-rows-together")) {
         table.dataset.editraKeepRowsTogether =
@@ -534,6 +535,7 @@
       table.dataset.editraAllowRowSplitting !== "false",
     );
     table.dataset.editraAllowRowSplitting = String(allowRowSplitting);
+    if (options.allowRowSplitting !== undefined) table.dataset.editraExplicitRowSplitting = String(allowRowSplitting);
     table.dataset.editraKeepRowsTogether = String(
       booleanValue(options.keepRowsTogether, !allowRowSplitting),
     );

@@ -59,6 +59,11 @@
     assert(security.allowIframes === false, "document iframe lock was weakened");
     assert(security.allowedIframeHosts.length === 0, "iframe hosts were retained");
     assert(security.allowCommunityPlugins === false, "community plugins were enabled");
+    let blocked = false;
+    try { await word.installCommunityPlugin({}); }
+    catch (error) { blocked = /does not permit community plugins/.test(error.message); }
+    assert(blocked && violations.some(event => event.type === "community-plugin-blocked") &&
+      !document.querySelector(".editra-community-plugin-frame"), "regulated community install was not blocked");
     assert(security.requirePluginIntegrity, "runtime integrity was not required");
     assert(
       security.requireCommunityPluginIntegrity,

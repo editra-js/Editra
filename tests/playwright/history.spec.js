@@ -66,7 +66,10 @@ test("formatting, no-op commands and paste have independent history boundaries",
     core.commitEdit();
     const transfer = new DataTransfer();
     transfer.setData("text/plain", "paste");
-    core.editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, cancelable: true }));
+    const event = new ClipboardEvent("paste", { clipboardData: transfer, cancelable: true });
+    // Firefox creates an empty transfer for synthetic clipboard events.
+    if (event.clipboardData !== transfer) Object.defineProperty(event, 'clipboardData', { value: transfer });
+    core.editor.dispatchEvent(event);
     await settle();
     const pasted = { ...read(), count: changes.length };
     core.undo();

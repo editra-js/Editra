@@ -459,8 +459,6 @@
       this.chooser = null;
       this.handleClick = this.handleClick.bind(this);
       this.handlePointerDown = this.handlePointerDown.bind(this);
-      this.handlePointerOver = this.handlePointerOver.bind(this);
-      this.handlePointerOut = this.handlePointerOut.bind(this);
       this.handleDocumentPointer = this.handleDocumentPointer.bind(this);
       this.handleKeydown = this.handleKeydown.bind(this);
       this.handleViewportChange = this.handleViewportChange.bind(this);
@@ -483,15 +481,14 @@
 
       this.element.addEventListener("click", this.handleClick);
       this.element.addEventListener("mousedown", this.handlePointerDown);
-      this.element.addEventListener("pointerover", this.handlePointerOver);
-      this.element.addEventListener("pointerout", this.handlePointerOut);
       document.addEventListener("pointerdown", this.handleDocumentPointer);
       document.addEventListener("keydown", this.handleKeydown);
+      document.addEventListener("scroll", this.handleViewportChange, true);
       window.addEventListener("resize", this.handleViewportChange, { passive: true });
       window.visualViewport?.addEventListener("resize", this.handleViewportChange, { passive: true });
       window.visualViewport?.addEventListener("scroll", this.handleViewportChange, { passive: true });
       this.contextObserver = new MutationObserver(() =>
-        requestAnimationFrame(this.refreshContext),
+        core.scheduleUpdate("menu-context", this.refreshContext),
       );
       this.contextObserver.observe(core.editor, {
         childList: true,
@@ -584,37 +581,6 @@
       );
     }
 
-    /** Opens a menu chooser when pointer users hover a chooser item. */
-    handlePointerOver(event) {
-      const item = event.target.closest(".editra-menu-item.has-submenu");
-      if (!item || !this.openMenuList?.contains(item) || !this.openMenu) return;
-      if (item.contains(event.relatedTarget)) return;
-      const control = this.controlFor(item);
-      if (control?.type === "select" || control?.type === "color") {
-        this.openChooser(item, control, { focus: false });
-      }
-    }
-
-    /** Closes a chooser after the pointer leaves both item and overlay. */
-    handlePointerOut(event) {
-      const item =
-        event.target.closest?.(".editra-menu-item.has-submenu") ||
-        (event.currentTarget === this.chooser ? this.chooserParent : null);
-      if (!item || item !== this.chooserParent) return;
-      if (
-        item.contains(event.relatedTarget) ||
-        this.chooser?.contains(event.relatedTarget)
-      ) {
-        return;
-      }
-      clearTimeout(this.chooserCloseTimer);
-      this.chooserCloseTimer = setTimeout(() => {
-        if (!item.matches(":hover") && !this.chooser?.matches(":hover")) {
-          this.closeChooser();
-        }
-      }, 140);
-    }
-
     /** Toggles menus, opens choosers, or executes the selected command. */
     handleClick(event) {
       const trigger = event.target.closest("[data-menu-index]");
@@ -628,9 +594,15 @@
         !item ||
         (!this.element.contains(item) && !this.openMenuList?.contains(item))
       ) return;
+      if (this.chooserParent === item || this.core.toolbar.popup?.anchor === item) {
+        this.closeChooser();
+        this.core.toolbar.closePopup("back");
+        item.focus({ preventScroll: true });
+        return;
+      }
       const control = this.controlFor(item);
       if (control?.type === "select" || control?.type === "color") {
-        this.openChooser(item, control, { focus: true });
+        this.openChooser(item, control);
         return;
       }
       const itemRect = item.getBoundingClientRect();
@@ -680,7 +652,7 @@
     }
 
     /** Opens an accessible value chooser for a configured menu command. */
-    openChooser(item, control, options = {}) {
+    openChooser(item, control) {
       if (this.chooserParent === item && this.chooser?.isConnected) return;
       const command = item.dataset.command;
       this.commandPopup = null;
@@ -779,10 +751,7 @@
       };
       chooser._editraChoose = choose;
       chooser.addEventListener("click", choose);
-      chooser.addEventListener("pointerleave", this.handlePointerOut);
-      if (options.focus) {
-        choices.querySelector("button")?.focus({ preventScroll: true });
-      }
+      if (this.chooser === chooser) choices.querySelector("button")?.focus({ preventScroll: true });
     }
 
     /** Keeps the active chooser within the visible viewport. */
@@ -796,6 +765,7 @@
       const margin = 8;
       const gap = -1;
       const itemRect = this.chooserParent.getBoundingClientRect();
+      if (!this.core.toolbar.visibleAnchor(this.chooserParent, itemRect)) { this.closeChooser(); return; }
       const menuRect = this.chooserParent.closest(".editra-menu-list")?.getBoundingClientRect();
       const parentRect = menuRect ? { ...itemRect.toJSON(), left: menuRect.left, right: menuRect.right } : itemRect;
       const chooserRect = this.chooser.getBoundingClientRect();
@@ -823,11 +793,8 @@
 
     /** Removes the active chooser and all of its temporary listeners. */
     closeChooser() {
-      clearTimeout(this.chooserCloseTimer);
-      this.chooserCloseTimer = null;
       if (!this.chooser) return;
       this.chooser.removeEventListener("click", this.chooser._editraChoose);
-      this.chooser.removeEventListener("pointerleave", this.handlePointerOut);
       if (this.chooser._editraAdvanced) {
         const { input, advancedChange } = this.chooser._editraAdvanced;
         input.removeEventListener("change", advancedChange);
@@ -848,8 +815,6 @@
       const list = menu.querySelector(".editra-menu-list");
       list.addEventListener("click", this.handleClick);
       list.addEventListener("mousedown", this.handlePointerDown);
-      list.addEventListener("pointerover", this.handlePointerOver);
-      list.addEventListener("pointerout", this.handlePointerOut);
       document.body.append(list);
       list.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
@@ -857,6 +822,7 @@
       this.openMenu = menu;
       this.openMenuList = list;
       this.positionOpenMenu();
+      if (!this.openMenu) return;
       this.core.notifyUI("menuToggle", {
         visible: true,
         menu: menu.querySelector(".editra-menu-trigger").textContent,
@@ -878,6 +844,7 @@
       const margin = 8;
       const triggerRect = trigger.getBoundingClientRect();
 
+      if (!this.core.toolbar.visibleAnchor(trigger, triggerRect)) { this.closeMenus(); return; }
       list.style.position = "fixed";
       list.style.right = "auto";
       list.style.width = "max-content";
@@ -910,9 +877,10 @@
     /** Repositions open overlays after scrolling, resizing, or zooming. */
     handleViewportChange() {
       if (!this.openMenu && !this.chooser) return;
-      requestAnimationFrame(() => {
+      this.core.scheduleUpdate("menu-position", () => {
         this.positionOpenMenu();
         this.positionChooser();
+        if (this.commandPopup) this.core.toolbar.positionPopup();
       });
     }
 
@@ -929,8 +897,6 @@
         list.hidden = true;
         list.removeEventListener("click", this.handleClick);
         list.removeEventListener("mousedown", this.handlePointerDown);
-        list.removeEventListener("pointerover", this.handlePointerOver);
-        list.removeEventListener("pointerout", this.handlePointerOut);
         for (const property of [
           "position", "right", "width", "maxWidth", "maxHeight", "left", "top",
         ]) list.style[property] = "";
@@ -994,21 +960,36 @@
         }
         return;
       }
+      const trigger = event.target.closest?.(".editra-menu-trigger");
+      if (trigger && this.element.contains(trigger) && !this.openMenu &&
+          ["ArrowDown", "ArrowUp"].includes(event.key)) {
+        event.preventDefault();
+        this.toggleMenu(trigger.closest(".editra-menu"));
+      }
       if (event.key === "Escape") {
+        const anchor = this.openMenu?.querySelector(".editra-menu-trigger");
+        const restore = this.openMenuList?.contains(event.target);
         this.closeMenus();
+        if (restore) anchor?.focus({ preventScroll: true });
         this.closeChooser();
         return;
       }
       if (!this.openMenu) return;
 
       const items = [
-        ...(this.openMenuList?.querySelectorAll(".editra-menu-item") ?? []),
+        ...(this.openMenuList?.querySelectorAll(".editra-menu-item:not([hidden]):not(:disabled)") ?? []),
       ];
+      if (!items.length) return;
       const currentIndex = items.indexOf(document.activeElement);
+      if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        items[event.key === "Home" ? 0 : items.length - 1].focus();
+        return;
+      }
       if (event.key === "ArrowRight") {
         const item = items[currentIndex];
         const control = item && this.controlFor(item);
-        if (control?.type === "select" || control?.type === "color") { event.preventDefault(); this.openChooser(item, control, { focus: true }); }
+        if (control?.type === "select" || control?.type === "color") { event.preventDefault(); this.openChooser(item, control); }
         else if (item?.classList.contains("has-submenu")) { event.preventDefault(); item.click(); }
         return;
       }
@@ -1017,7 +998,7 @@
         items[(currentIndex + 1) % items.length]?.focus();
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
-        items[(currentIndex - 1 + items.length) % items.length]?.focus();
+        items[currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length]?.focus();
       }
     }
 
@@ -1038,7 +1019,7 @@
         this.chooser.dataset.editraThemeMode = mode;
         this.chooser.style.colorScheme = mode;
       }
-      requestAnimationFrame(() => {
+      this.core.scheduleUpdate("menu-theme", () => {
         if (!this.element.isConnected) return;
         this.element.dataset.editraThemeRender = String(
           Number(this.element.dataset.editraThemeRender || 0) + 1,
@@ -1052,10 +1033,9 @@
       this.closeChooser();
       this.element.removeEventListener("click", this.handleClick);
       this.element.removeEventListener("mousedown", this.handlePointerDown);
-      this.element.removeEventListener("pointerover", this.handlePointerOver);
-      this.element.removeEventListener("pointerout", this.handlePointerOut);
       document.removeEventListener("pointerdown", this.handleDocumentPointer);
       document.removeEventListener("keydown", this.handleKeydown);
+      document.removeEventListener("scroll", this.handleViewportChange, true);
       window.removeEventListener("resize", this.handleViewportChange);
       window.visualViewport?.removeEventListener("resize", this.handleViewportChange);
       window.visualViewport?.removeEventListener("scroll", this.handleViewportChange);

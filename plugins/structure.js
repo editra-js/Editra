@@ -175,7 +175,7 @@
       if (event.key === "Escape") close();
     };
     const outside = (event) => {
-      if (!overlay.contains(event.target)) close();
+      if (core.toolbar?.popup?.panel !== overlay && !overlay.contains(event.target)) close();
     };
     overlay.addEventListener("click", click);
     overlay.addEventListener("keydown", keydown);
@@ -299,7 +299,7 @@
       if (event.key === "Escape") close();
     }
     function outsidePointer(event) {
-      if (!overlay.contains(event.target)) close();
+      if (core.toolbar?.popup?.panel !== overlay && !overlay.contains(event.target)) close();
     }
     function editorTyping() {
       close();

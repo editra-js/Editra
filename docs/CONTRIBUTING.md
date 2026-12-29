@@ -1,17 +1,8 @@
 # Contributing to Editra
 
-## Fork and clone
-
-1. Fork the repository in your Git hosting service.
-2. Clone your fork: `git clone <fork-url>`.
-3. Enter the repository and add the canonical Editra repository as `upstream`.
-4. Run `npm install` to install development and test tools.
-5. Run `node tests/automation/verify-project.js` before changing code.
-
-Start the local server with `npm start` if that script is available, or run
-`node serve.js`. Open `http://localhost:8080/examples/full.html` to exercise the
-complete editor. Browser modules must be served over HTTP; opening examples with
-`file://` prevents secure dynamic plugin loading.
+See the [contribution guide](../CONTRIBUTING.md) for setup, issue reporting,
+testing and pull requests. This guide covers the editor internals, generated
+files and plugin review process.
 
 ## Repository architecture
 

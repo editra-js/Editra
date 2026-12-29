@@ -1,13 +1,14 @@
 "use strict";
 
 const { defineConfig } = require("@playwright/test");
-const path = require("node:path");
 
+const edgeExecutable = process.env.PLAYWRIGHT_EDGE_EXECUTABLE_PATH;
 const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || "";
 
 module.exports = defineConfig({
   testDir: "./tests/playwright",
   timeout: 30000,
+  workers: 1,
   fullyParallel: false,
   reporter: "line",
   use: {
@@ -31,6 +32,9 @@ module.exports = defineConfig({
           : undefined,
       },
     },
+    ...(edgeExecutable ? [{ name: "edge", use: {
+      browserName: "chromium", launchOptions: { executablePath: edgeExecutable },
+    } }] : []),
     { name: "firefox", use: { browserName: "firefox" } },
     { name: "webkit", use: { browserName: "webkit" } },
   ],

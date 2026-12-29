@@ -1,5 +1,7 @@
 # Editra Standards and Compliance
 
+See the [accessibility checks and manual release review](ACCESSIBILITY.md).
+
 ## Scope
 
 This document is a technical control mapping for Editra 1.0.1. It is not a certification. Compliance belongs to the complete deployed application, including identity, APIs, storage, infrastructure, monitoring, policies, and operating procedures.

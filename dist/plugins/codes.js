@@ -191,6 +191,7 @@
       if (event.key === "Escape") close();
     };
     const handleOutside = (event) => {
+      if (core.toolbar?.popup?.panel === dialog) return;
       const trigger = core.toolbar?.element?.querySelector(
         `[data-command="${options.command}"]`,
       );

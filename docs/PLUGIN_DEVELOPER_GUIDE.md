@@ -157,33 +157,77 @@ signing. This contract does not grant sandboxed plugins access to the core.
 
 ## Sandboxed community plugin API
 
-Community code does not receive `core`. It runs in an iframe with
-`sandbox="allow-scripts"` and communicates using structured messages. A plugin
-first sends:
+Community code runs inside an opaque `sandbox="allow-scripts"` iframe.
+It cannot access the parent DOM or editor instance. The editor isolation
+protocol in `isolation/frame.js` is separate.
+
+### Package the entry
+
+Supply a reviewed UTF-8 HTML entry and the SHA-256 digest of its exact bytes.
+The host uses the existing request and origin policies, rejects redirects,
+and limits the download to `maxDocumentBytes`. Integrity verification is on by
+default. The verified document is loaded once via `srcdoc`. No second navigation
+or object URL is required. An update must complete its handshake before
+replacing the previous version.
+
+- The document URL is `about:srcdoc`. Relative references resolve against
+  the host page. Use root-relative paths for same-origin resources or absolute
+  allowlisted URLs. The loader rejects a base element and script or stylesheet
+  references that resolve differently against the entry and host.
+- Pin external scripts and stylesheets with `integrity="sha256-..."` and
+  `crossorigin="anonymous"`. Serve these public assets with anonymous CORS
+  because the frame's origin is opaque. Bundle dependencies and review any
+  dynamic loads separately. An entry digest does not cover transitive assets.
+- The frame inherits the host CSP. Keep the host policy intact. Fetch response
+  headers do not automatically follow the HTML into the frame. If the server
+  supplies a CSP, repeat it in the verified first element of the head as a
+  CSP meta tag, with directives separated by a semicolon and space. Omit
+  `frame-ancestors 'self'` for a same-origin entry. Unsupported framing or
+  header-only restrictions can cause installation to fail. On cross-origin
+  servers expose CSP and X-Frame-Options through CORS for host inspection.
+  See the packaged spell checker for an example.
+
+### Initialize and request capabilities
+
+Legacy tokenless messages are rejected. Read the per-install bootstrap from
+the frame name, clear it, and transfer a port within ten seconds. Send window
+messages to the exact parent origin. The host checks the frame window, the
+opaque sender origin (the string `"null"`), plugin ID and token. Host replies
+travel over the transferred port so navigation cannot redirect a response.
 
 ```js
-parent.postMessage({
-  source: "editra-plugin",
-  pluginId: "my-plugin",
-  type: "ready"
-}, "*");
+const pluginId = "my-plugin";
+const { token, parentOrigin } = JSON.parse(window.name);
+window.name = "";
+const channel = new MessageChannel();
+const send = (fields, ports = []) => parent.postMessage(
+  { source: "editra-plugin", pluginId, token, ...fields }, parentOrigin, ports
+);
+channel.port1.onmessage = ({ data }) => {
+  if (data?.source !== "editra-host" || data.pluginId !== pluginId || data.token !== token) return;
+  if (data.type === "init") {
+    send({ type: "request", requestId: "read-1", capability: "document.readText", payload: {} });
+  } else if (data.type === "response" && data.requestId === "read-1") {
+    document.querySelector("output").textContent = data.error || data.result;
+  }
+};
+send({ type: "ready" }, [channel.port2]);
 ```
 
-The host responds with an API version and validated manifest. Requests use a
-unique `requestId`, a declared capability, and structured-cloneable payload.
-Available capabilities are:
-
-| Capability | Result |
+| Capability | Payload and result |
 |---|---|
-| `document.readText` | Current plain text |
-| `document.readHTML` | Sanitized serialized HTML |
-| `commands.execute` | Executes only commands listed in `allowedCommands` |
-| `ui.notify` | Announces a bounded text message and emits a host event |
+| `document.readText` | Empty object, returns plain text |
+| `document.readHTML` | Empty object, returns serialized HTML |
+| `commands.execute` | Exact allowed `command` and optional `args` array of up to 64 items, returns a boolean |
+| `ui.notify` | A `message` string of 1 to 300 characters, returns true |
 
-Responses have `source: "editra-host"`, the same `pluginId` and `requestId`,
-and either `result` or `error`. The host verifies the message source against
-the installed iframe. DOM nodes, functions, editor internals, credentials, and
-arbitrary network access are never exposed through the capability API.
+Use a unique request ID of 1 to 100 ASCII letters, digits, dots, underscores,
+colons or hyphens. Send plain JSON data without shared references or cycles.
+The host caps requests at 64 KiB, responses at 6 MiB, pending calls at 32
+and messages per second at `maxCommandsPerSecond`. It checks pending IDs and
+the last 256 accepted IDs. Invalid envelopes are reported to the host and
+receive no reply. Apply a timeout to pending operations in your plugin.
+Uninstallation, replacement and editor destruction close the channel.
 
 Install a validated manifest with:
 

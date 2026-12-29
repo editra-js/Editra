@@ -35,7 +35,7 @@
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         return node.parentElement?.closest(
-          "[data-editra-ui], .editra-resize-handle, .editra-table-context-menu",
+          "[data-editra-placeholder], [data-editra-ui], .editra-resize-handle, .editra-table-context-menu",
         )
           ? NodeFilter.FILTER_REJECT
           : NodeFilter.FILTER_ACCEPT;
@@ -365,7 +365,7 @@
     return core.insertNode(placeholder);
   }
 
-  function openMergeField(core, state) {
+  function openMergeField(core, state, options = {}) {
     state.mergeOverlay?.dispatchEvent(new CustomEvent("editra:close"));
     const overlay = document.createElement("div");
     overlay.className = "editra-productivity-overlay editra-merge-overlay";
@@ -385,6 +385,13 @@
       </div>
       <form class="editra-merge-custom">
         <input type="text" placeholder="Custom field name" aria-label="Custom field name" required>
+        <select aria-label="Field type">
+          <option value="">Legacy</option>
+          <option>text</option><option>number</option><option>currency</option><option>date</option>
+          <option>email</option><option>phone</option><option>boolean</option><option>list</option>
+        </select>
+        <input aria-label="List choices" placeholder="Comma-separated choices">
+        <label><input type="checkbox">Required</label>
         <button type="submit">Insert</button>
       </form>
     `, "merge field dialog");
@@ -404,10 +411,61 @@
       }
     }
 
+    const cell = options.repeatCell;
+    const selected = cell ? options.target : core.selectedObject;
+    const insertion = cell && !selected ? core.snapshotRange() : null;
+    const current = selected instanceof HTMLElement && core.editor.contains(selected) &&
+      global.EditraDocumentSchema.fields.readField(selected);
+    const choices = form.querySelector('[aria-label="List choices"]');
+    const typeInput = form.querySelector("select");
+    const required = form.querySelector("[type=checkbox]");
+    if (cell) {
+      overlay.querySelector(".editra-merge-presets").remove();
+      typeInput.options[0].disabled = true;
+      typeInput.value = "text";
+    }
+    if (current) {
+      input.value = current.key;
+      typeInput.value = current.type;
+      typeInput.options[0].disabled = true;
+      required.checked = !!current.required;
+      choices.value = current.allowedValues?.join(", ") || "";
+      form.querySelector("button").textContent = "Update";
+    }
+    function refreshForm() {
+      input.setCustomValidity("");
+      choices.hidden = typeInput.value !== "list";
+      required.parentElement.hidden = !typeInput.value;
+    }
+    refreshForm();
+    form.addEventListener("input", refreshForm);
     function handleSubmit(event) {
       event.preventDefault();
       const field = input.value.trim();
       if (!field) return;
+      const type = typeInput.value;
+      if (type) {
+        if (cell && (!(cell instanceof HTMLTableCellElement) || !core.editor.contains(cell) ||
+            !cell.parentElement.hasAttribute("data-editra-repeat-row") ||
+            (selected ? !current || !cell.contains(selected) :
+              !cell.contains(insertion?.commonAncestorContainer) || !core.restoreSelection(insertion)))) {
+          input.setCustomValidity("Select the repeated row again.");
+          input.reportValidity();
+          return;
+        }
+        const options = { key: field, type, required: required.checked };
+        if (type === "list") options.allowedValues = choices.value.split(",").map((item) => item.trim());
+        const applied = current
+          ? core.editor.contains(selected) && core.executeCommand("editPlaceholder", current.key, options, selected)
+          : core.insertPlaceholder(options);
+        if (!applied) {
+          input.setCustomValidity("Check the field key, choices and editor selection.");
+          input.reportValidity();
+          return;
+        }
+        close();
+        return;
+      }
       close();
       insertFieldNode(core, field);
     }
@@ -424,6 +482,7 @@
       overlay.removeEventListener("editra:close", close);
       form.removeEventListener("submit", handleSubmit);
       overlay.remove();
+      form.removeEventListener("input", refreshForm);
       state.mergeOverlay = null;
       unregister();
       core.focus();
@@ -904,11 +963,45 @@
 
   /** Flattens safe stylesheet effects into portable inline document styles. */
   async function styledHTMLToHTML(core, source) {
-    const inspection = core.security.inspectHTMLImport(source);
+    // Only strip the inert metadata pair emitted by our own export.
+    const inspection = core.security.inspectHTMLImport(source.replace(
+      '<meta charset="utf-8"><meta name="generator" content="Editra">', ""));
     if (!inspection.safe) {
       throw new Error(
         `Unsafe HTML file blocked: ${inspection.violations.join("; ")}.`,
       );
+    }
+    const { body: exchangeBody } = inspection.document;
+    if (exchangeBody.hasAttribute("data-editra-exchange")) {
+      const { layout, parts } = JSON.parse(exchangeBody.dataset.editraExchange);
+      const pages = [...exchangeBody.children];
+      if (!pages.length || pages.some(page => !page.matches("section.editra-export-page") ||
+          page.querySelectorAll(":scope > .editra-export-content").length !== 1)) {
+        throw new Error("Invalid Editra export pages.");
+      }
+      const output = document.createElement("div");
+      for (const name of ["header", "footer"]) {
+        const definition = parts?.[name];
+        if (!definition) continue;
+        const element = document.createElement(name);
+        element.hidden = true;
+        element.dataset.editraDocumentPart = name;
+        element.innerHTML = core.security.trustedHTML(definition.template, "imported page part");
+        element.dataset.editraDefinition = JSON.stringify({ ...definition, template: element.innerHTML });
+        output.append(element);
+      }
+      for (const page of pages) {
+        if (page.dataset.editraExplicitBreak === "true") {
+          const separator = document.createElement("div");
+          separator.className = "editra-page-break";
+          separator.dataset.editraSelectable = separator.dataset.editraDraggable = "true";
+          output.append(separator);
+        }
+        output.append(...page.querySelector(":scope > .editra-export-content").childNodes);
+      }
+      const clean = String(core.sanitizeHTML(output.innerHTML, { kind: "Editra HTML exchange" }));
+      await restoreLayout(core, layout);
+      return clean;
     }
     const cssTexts = [...inspection.document.querySelectorAll("style")].map(
       (style) => style.textContent || "",
@@ -940,6 +1033,228 @@
       }
     }
     return (value ^ 0xffffffff) >>> 0;
+  }
+
+  // Stored ZIP entries keep generation deterministic and require no compression library.
+  function packageParts(parts) {
+    const encoder = new TextEncoder();
+    const locals = [], directory = [];
+    let offset = 0;
+    for (const [path, source] of Object.entries(parts)) {
+      const name = encoder.encode(path), data = encoder.encode(source);
+      const local = new Uint8Array(30 + name.length), central = new Uint8Array(46 + name.length);
+      const header = new DataView(local.buffer);
+      header.setUint32(0, 0x04034b50, true);
+      header.setUint16(4, 20, true);
+      header.setUint16(12, 33, true);
+      header.setUint32(14, crc32(data), true);
+      header.setUint32(18, data.length, true);
+      header.setUint32(22, data.length, true);
+      header.setUint16(26, name.length, true);
+      local.set(name, 30);
+      const record = new DataView(central.buffer);
+      record.setUint32(0, 0x02014b50, true);
+      record.setUint16(4, 20, true);
+      central.set(local.subarray(4, 30), 6);
+      record.setUint32(42, offset, true);
+      central.set(name, 46);
+      directory.push(central);
+      locals.push(local, data);
+      offset += local.length + data.length;
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, directory.length, true);
+    end.setUint16(10, directory.length, true);
+    end.setUint32(12, directory.reduce((n, part) => n + part.length, 0), true);
+    end.setUint32(16, offset, true);
+    return new Blob([...locals, ...directory, end.buffer], {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+  }
+
+  const wordNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const relNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const xmlText = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const digestPart = (xml) => crc32(new TextEncoder().encode(xml));
+
+  // Native paragraphs and tables are readable outside Editra. The optional XML
+  // part preserves template semantics only while the Word parts are unchanged.
+  async function writeDocx(core, { source, layout, parts, metrics }, options, checkView) {
+    const warnings = new Set();
+    const root = document.createElement("div");
+    root.innerHTML = core.security.trustedHTML(source, "DOCX export");
+    if (root.querySelector("img,video,audio,iframe,svg,canvas,input")) {
+      throw new Error("DOCX export does not support embedded media or controls. Use HTML export.");
+    }
+    if (root.querySelector("[data-editra-placeholder]")) {
+      warnings.add("Placeholders display as text in Word. Editing the DOCX outside Editra can remove field metadata.");
+    }
+    if (root.querySelector("[style],a,[rowspan],[colspan],section,pre,h1,h2,h3,h4,h5,h6")) {
+      warnings.add("CSS, links, merged cells and section layout may be simplified in Word.");
+    }
+    let pagePart = null;
+    function inline(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const marks = [["b,strong", "b"], ["i,em", "i"], ["u", 'u w:val="single"']]
+          .filter(([selector]) => node.parentElement.closest(selector))
+          .map(([, tag]) => '<w:' + tag + '/>').join("");
+        const run = text => '<w:r><w:rPr>' + marks + '</w:rPr><w:t xml:space="preserve">' +
+          xmlText(text) + '</w:t></w:r>';
+        if (!pagePart) return run(node.data);
+        return node.data.split(/(\{\{\s*[^{}]+?\s*\}\})/g).map((text, index) => {
+          if (!(index % 2)) return text ? run(text) : "";
+          const key = text.slice(2, -2).trim();
+          if (Object.hasOwn(pagePart.fields || {}, key)) return run(String(pagePart.fields[key]));
+          if (key === "date") return run(new Date().toLocaleString(pagePart.dateLocale));
+          if (key === "page" || key === "pages") {
+            return '<w:fldSimple w:instr="' + (key === "page" ? "PAGE" : "NUMPAGES") + '">' +
+              run(key === "page" ? "1" : String(metrics.pageCount)) + '</w:fldSimple>';
+          }
+          warnings.add("Unknown header or footer variables remain literal in Word.");
+          return run(text);
+        }).join("");
+      }
+      if (node.localName === "br") return "<w:r><w:br/></w:r>";
+      return [...node.childNodes].map(inline).join("");
+    }
+    function blocks(parent, depth = 0) {
+      let output = "", run = "";
+      const flush = () => {
+        if (run) output += "<w:p>" + run + "</w:p>";
+        run = "";
+      };
+      for (const node of parent.childNodes) {
+        if (!node.matches?.("p,h1,h2,h3,h4,h5,h6,div,section,article,blockquote,ul,ol,table,header,footer,pre")) {
+          run += inline(node);
+          continue;
+        }
+        flush();
+        if (node.matches("[data-editra-document-part]")) continue;
+        if (node.matches(".editra-page-break")) output += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        else if (node.matches("table")) {
+          if (!node.rows.length || [...node.rows].some(row => !row.cells.length)) throw new Error("DOCX requires nonempty table rows.");
+          output += "<w:tbl><w:tblPr/><w:tblGrid>" +
+            [...node.rows[0].cells].map(() => "<w:gridCol/>").join("") + "</w:tblGrid>";
+          for (const row of node.rows) {
+            const keep = node.dataset.editraAllowRowSplitting === "false" || node.dataset.editraKeepRowsTogether === "true";
+            const repeat = row.parentElement === node.tHead && node.dataset.editraRepeatHeader !== "false";
+            const properties = (keep ? "<w:cantSplit/>" : "") + (repeat ? "<w:tblHeader/>" : "");
+            output += "<w:tr>" + (properties ? "<w:trPr>" + properties + "</w:trPr>" : "") + [...row.cells].map((cell) =>
+              "<w:tc>" + (blocks(cell) || "<w:p/>") + "</w:tc>").join("") + "</w:tr>";
+          }
+          output += "</w:tbl>";
+        } else if (node.matches("ul,ol")) {
+          warnings.add("List markers and indentation are static in Word.");
+          let number = Number(node.getAttribute("start")) || 1;
+          for (const item of node.children) {
+            const marker = node.matches("ol") ? number++ + ". " : "\u2022 ";
+            const content = [...item.childNodes].filter((child) => !child.matches?.("ul,ol")).map(inline).join("");
+            output += '<w:p><w:pPr><w:ind w:left="' + (depth + 1) * 360 + '"/></w:pPr>' +
+              '<w:r><w:t xml:space="preserve">' + marker + '</w:t></w:r>' + content + '</w:p>';
+            for (const nested of item.querySelectorAll(":scope > ul,:scope > ol")) {
+              const wrapper = document.createElement("div");
+              wrapper.append(nested.cloneNode(true));
+              output += blocks(wrapper, depth + 1);
+            }
+          }
+        } else if (node.matches("div,section,article,blockquote")) output += blocks(node);
+        else output += "<w:p>" + inline(node) + "</w:p>";
+      }
+      flush();
+      return output;
+    }
+
+    const files = {};
+    const relationship = (id, type, target) =>
+      '<Relationship Id="' + id + '" Type="' + relNS + '/' + type + '" Target="' + target + '"/>';
+    const relations = (items) => '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + items + '</Relationships>';
+    const override = (name, kind) => '<Override PartName="/word/' + name +
+      '.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + kind + '+xml"/>';
+    let refs = "", links = relationship("snapshot", "customXml", "../customXml/item1.xml");
+    let types = override("document", "document.main");
+    for (const part of ["header", "footer"]) {
+      if (!parts[part]) continue;
+      const tag = part === "header" ? "hdr" : "ftr";
+      const holder = document.createElement("div");
+      holder.innerHTML = core.security.trustedHTML(parts[part].template, "DOCX page part");
+      pagePart = parts[part];
+      files["word/" + part + ".xml"] = '<w:' + tag + ' xmlns:w="' + wordNS + '">' +
+        (blocks(holder) || "<w:p/>") + '</w:' + tag + '>';
+      types += override(part, part);
+      links += relationship(part, part, part + ".xml");
+      refs += '<w:' + part + 'Reference w:type="default" r:id="' + part + '"/>';
+      pagePart = null;
+    }
+    const twip = (n) => Math.round(n * 15);
+    const margins = ["top", "right", "bottom", "left"].map((side) =>
+      ' w:' + side + '="' + twip(layout[side]) + '"').join("");
+    files["word/document.xml"] = '<w:document xmlns:w="' + wordNS + '" xmlns:r="' + relNS +
+      '"><w:body>' + blocks(root) + '<w:sectPr>' + refs + '<w:pgSz w:w="' + twip(layout.width) +
+      '" w:h="' + twip(layout.height) + '" w:orient="' + layout.orientation + '"/><w:pgMar' +
+      margins + ' w:header="360" w:footer="360" w:gutter="0"/></w:sectPr></w:body></w:document>';
+    files["_rels/.rels"] = relations(relationship("main", "officeDocument", "word/document.xml"));
+    files["word/_rels/document.xml.rels"] = relations(links);
+    files["[Content_Types].xml"] = '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' + types + '</Types>';
+    const checks = Object.fromEntries(Object.entries(files).map(([name, xml]) => [name, digestPart(xml)]));
+    files["customXml/item1.xml"] = '<editra xmlns="urn:editra:exchange:1">' +
+      xmlText(JSON.stringify({ source, layout, checks })) + '</editra>';
+    for (const xml of Object.values(files)) {
+      if (core.security.parseXML(xml).querySelector("parsererror")) throw new Error("Invalid DOCX XML output.");
+    }
+    const blob = packageParts(files);
+    if (blob.size > core.security.config.maxDocumentBytes) throw new RangeError("DOCX exceeds the document byte limit.");
+    const archive = createDocxArchive(core, await blob.arrayBuffer());
+    for (const [name, xml] of Object.entries(files)) {
+      if (await archive.text(name) !== xml) throw new Error("DOCX output verification failed.");
+    }
+    if (core.destroyed) throw new Error("Editor destroyed during export.");
+    checkView?.();
+    if (options.download !== false) core.downloadFile(options.fileName || "document.docx", blob, blob.type);
+    return { format: "docx", blob, warnings: [...warnings], pageCount: metrics.pageCount };
+  }
+
+  async function restoreLayout(core, layout) {
+    const keys = ["width", "height", "top", "right", "bottom", "left"];
+    if (!layout || keys.some((key) => !Number.isFinite(layout[key]) || layout[key] < 0 || layout[key] > 10000) ||
+        !layout.width || !layout.height || !["portrait", "landscape"].includes(layout.orientation) ||
+        typeof layout.pageSize !== "string" || !/^[a-z0-9 ._-]{1,64}$/i.test(layout.pageSize)) {
+      throw new Error("Invalid Editra page layout.");
+    }
+    if (core.options.theme === "Word") {
+      const applied = await core.executeCommand("setPageSize", { size: layout.pageSize, orientation: layout.orientation });
+      if (!applied) throw new Error("Unsupported Word page size.");
+    } else {
+      core.setPageSize(layout.width + "px", layout.height + "px");
+      core.state.pageSize = core.options.pageSize = layout.pageSize;
+      core.state.orientation = core.options.orientation = layout.orientation;
+    }
+    core.applyPageMargins(layout, false);
+  }
+
+  async function exchangeSource(core, archive) {
+    if (!archive.entries.has("customXml/item1.xml")) return null;
+    const custom = await archive.text("customXml/item1.xml");
+    if (!custom.includes("urn:editra:exchange:1")) return null;
+    const root = core.security.parseXML(custom).documentElement;
+    if (root.namespaceURI !== "urn:editra:exchange:1") return null;
+    const { source, layout, checks } = JSON.parse(root.textContent);
+    if (typeof source !== "string" || !checks || !Object.hasOwn(checks, "word/document.xml")) {
+      throw new Error("Invalid Editra DOCX exchange data.");
+    }
+    if (Object.keys(checks).length > archive.entries.size) throw new Error("Invalid DOCX part count.");
+    for (const [name, expected] of Object.entries(checks)) {
+      if (!archive.entries.has(name) || digestPart(await archive.text(name)) !== expected) {
+        core.dispatchCommand("importWordWarning", { message: "Word parts changed. Importing native content without Editra template metadata." });
+        return null;
+      }
+    }
+    if (!core.security.inspectHTMLImport(source).safe) throw new Error("Unsafe DOCX template.");
+    const clean = String(core.sanitizeHTML(source, { kind: "DOCX template" }));
+    await restoreLayout(core, layout);
+    return clean;
   }
 
   function normalizePackagePath(path) {
@@ -1001,7 +1316,14 @@
       throw new Error("Unsafe DOCX file blocked: invalid archive entry count.");
     }
     let offset = view.getUint32(endOffset + 16, true);
-    const decoder = new TextDecoder();
+    const directoryStart = offset;
+    if (view.getUint32(endOffset + 4, true) || view.getUint16(endOffset + 8, true) !== entryCount ||
+        offset + view.getUint32(endOffset + 12, true) !== endOffset ||
+        endOffset + 22 + view.getUint16(endOffset + 20, true) !== bytes.length) {
+      throw new Error("Unsafe DOCX file blocked: invalid ZIP directory bounds.");
+    }
+    const names = new Set();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
     const entries = new Map();
     let expandedBytes = 0;
 
@@ -1029,9 +1351,21 @@
       if (nameEnd > bytes.length) {
         throw new Error("Unsafe DOCX file blocked: malformed ZIP entry name.");
       }
-      const name = normalizePackagePath(
-        decoder.decode(bytes.slice(offset + 46, nameEnd)),
-      );
+      const raw = decoder.decode(bytes.subarray(offset + 46, nameEnd));
+      const name = normalizePackagePath(raw);
+      if (!name || name !== raw.replace(/\/$/, "") || /[:\x00-\x1f]|%(?:2e|2f|5c)/i.test(raw) ||
+          names.has(name.toLowerCase()) || flags & ~0x80e || view.getUint16(offset + 34, true) ||
+          localOffset + 30 > directoryStart || view.getUint32(localOffset, true) !== 0x04034b50 ||
+          view.getUint16(localOffset + 6, true) !== flags || view.getUint16(localOffset + 8, true) !== compression ||
+          view.getUint16(localOffset + 26, true) !== nameLength ||
+          decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + nameLength)) !== raw ||
+          localOffset + 30 + nameLength + view.getUint16(localOffset + 28, true) + compressedSize > directoryStart ||
+          (!(flags & 8) && (view.getUint32(localOffset + 14, true) !== checksum ||
+            view.getUint32(localOffset + 18, true) !== compressedSize ||
+            view.getUint32(localOffset + 22, true) !== uncompressedSize))) {
+        throw new Error("Unsafe DOCX file blocked: inconsistent or duplicate ZIP entry.");
+      }
+      names.add(name.toLowerCase());
       if (
         /(?:^|\/)(?:activex|embeddings)(?:\/|$)|vbaProject\.bin$|\.(?:exe|dll|com|msi|scr)$/i.test(
           name,
@@ -1057,6 +1391,8 @@
       });
       offset = nameEnd + extraLength + commentLength;
     }
+
+    if (offset !== endOffset) throw new Error("Unsafe DOCX file blocked: truncated directory.");
 
     async function entryBytes(name) {
       const entry = entries.get(normalizePackagePath(name));
@@ -1086,7 +1422,20 @@
         const stream = new Blob([compressed])
           .stream()
           .pipeThrough(new DecompressionStream("deflate-raw"));
-        result = new Uint8Array(await new Response(stream).arrayBuffer());
+        result = new Uint8Array(entry.uncompressedSize);
+        const reader = stream.getReader();
+        let written = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (written + value.length > result.length) {
+            await reader.cancel();
+            throw new Error("Unsafe DOCX file blocked: inflated entry exceeds declared size.");
+          }
+          result.set(value, written);
+          written += value.length;
+        }
+        if (written !== result.length) throw new Error("Unsafe DOCX file blocked: short entry.");
       }
       // Verify both declared length and CRC after decompression. A structurally
       // valid archive can still contain truncated or substituted entry bytes.
@@ -1102,6 +1451,7 @@
     return {
       entries,
       async dataURL(name) {
+        if (entries.get(name)?.uncompressedSize > core.security.config.maxMediaBytes) throw new Error("DOCX media limit exceeded.");
         const data = await entryBytes(name);
         if (!data) return null;
         const extension = name.split(".").at(-1).toLowerCase();
@@ -1408,11 +1758,19 @@
     const relationships = new Map();
     if (!source) return relationships;
     const xml = core.security.parseXML(source);
-    for (const node of xml.getElementsByTagName("Relationship")) {
+    if (xml.documentElement.localName !== "Relationships" || xml.doctype) {
+      throw new Error("Unsafe DOCX file blocked: malformed relationships.");
+    }
+    for (const node of xml.getElementsByTagNameNS("*", "Relationship")) {
       const id = node.getAttribute("Id");
       const target = node.getAttribute("Target") || "";
       const type = node.getAttribute("Type") || "";
-      const external = node.getAttribute("TargetMode") === "External";
+      const mode = node.getAttribute("TargetMode") || "Internal";
+      const external = mode === "External";
+      if (!id || relationships.has(id) || !type || !target || !["External", "Internal"].includes(mode) ||
+          (!external && (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(target) || /vbaProject|activeX|oleObject/i.test(type)))) {
+        throw new Error("Unsafe DOCX file blocked: invalid package relationship.");
+      }
       if (external && (!/\/hyperlink$/i.test(type) || !core.security.isSafeUrl(target))) {
         throw new Error(
           "Unsafe DOCX file blocked: external package relationship detected.",
@@ -1928,6 +2286,11 @@
   /** Converts a validated DOCX package into sanitized, page-aware Editra HTML. */
   async function renderDocxToHTML(core, buffer) {
     const archive = createDocxArchive(core, buffer);
+    const types = await archive.text("[Content_Types].xml");
+    if (!types || core.security.parseXML(types).documentElement.localName !== "Types" ||
+        /macroEnabled|vbaProject|activeX|oleObject/i.test(types)) {
+      throw new Error("Unsafe DOCX file blocked: missing or unsupported content types.");
+    }
     const documentSource = await archive.text("word/document.xml");
     if (!documentSource) {
       throw new Error("Unsafe DOCX file blocked: word/document.xml is missing.");
@@ -1936,11 +2299,19 @@
     if (documentXML.querySelector("parsererror")) {
       throw new Error("Unsafe DOCX file blocked: malformed WordprocessingML.");
     }
+    const root = documentXML.documentElement;
+    if (documentXML.doctype || root.localName !== "document" || ![wordNS, "http://purl.oclc.org/ooxml/wordprocessingml/main"].includes(root.namespaceURI) ||
+        [...root.children].filter(node => node.localName === "body" && node.namespaceURI === root.namespaceURI).length !== 1 ||
+        documentXML.getElementsByTagNameNS("*", "altChunk").length) {
+      throw new Error("Unsafe DOCX file blocked: invalid or unsupported Word body.");
+    }
     const relationships = await parseRelationships(
       core,
       archive,
       "word/document.xml",
     );
+    const snapshot = await exchangeSource(core, archive);
+    if (snapshot !== null) return snapshot;
     const stylesRelationship = [...relationships.values()].find((item) =>
       /\/styles$/i.test(item.type),
     );
@@ -2187,7 +2558,7 @@
       insertMergeField: (options = {}) =>
         options.field
           ? insertFieldNode(core, options.field)
-          : openMergeField(core, state),
+          : openMergeField(core, state, options),
       previewMergeFields: (options) =>
         previewMergeFields(core, state, options),
       exportMarkdown: () => exportMarkdown(core),
@@ -2228,6 +2599,7 @@
     return formatPainter(core, state, options);
   }
 
+  ProductivityPlugin.writeDocx = writeDocx;
   ProductivityPlugin.install = install;
   ProductivityPlugin.hydrate = function hydrate(core) {
     install(core);

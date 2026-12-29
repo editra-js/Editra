@@ -1,0 +1,33 @@
+name: Feature request
+description: Propose an improvement to an editing or integration workflow.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a public issue. Use fictional data and remove credentials, private URLs and personal information.
+        [Report suspected vulnerabilities privately](https://github.com/editra-js/Editra/security/policy).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe who needs this, the editing task and where the current workflow falls short.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should change?
+      description: Give a concrete example of the desired result and how you would verify it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Current workaround
+      description: Which commands, plugins or integration options have you tried?
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and accessibility
+      description: Mention relevant browsers, themes, keyboard interactions or existing documents.

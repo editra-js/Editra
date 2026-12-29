@@ -161,7 +161,12 @@
         });
       });
 
-      this.element.append(fragment);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "editra-tool editra-context-delete";
+      remove.dataset.command = "deleteSelectedObject";
+      remove.textContent = core.translate("toolbar.deleteObject", "Delete object");
+      this.element.append(remove, fragment);
       this.card = document.createElement("section");
       this.card.className = "editra-card";
       this.card.setAttribute("aria-label", "Editra rich text editor");
@@ -311,7 +316,8 @@
           this.pointerSelections.set(stateControl, this.core.snapshotRange(this.core.selection));
         }
       }
-      if (control.closest("button[data-command]")) event.preventDefault();
+      // WebKit can suppress the touch click when pointerdown is cancelled.
+      if (event.pointerType !== "touch" && control.closest("button[data-command]")) event.preventDefault();
       // Keep native controls and their change handlers; replace only their picker UI.
       if (control.matches("select, input[type='color']") || stateControl.classList.contains("editra-color-tool")) event.preventDefault();
     }
@@ -325,6 +331,7 @@
         this.openControlMenu(control.closest(".editra-color-tool") || control);
         return;
       }
+      if (this.popup?.anchor === control) { this.closePopup(); return; }
       this.core.restoreSelection();
       this.runUICommand(
         command,
@@ -377,14 +384,32 @@
       };
     }
 
+    // Fixed panels use viewport coordinates, including inside scrolling toolbars.
+    visibleAnchor(anchor, rect) {
+      if (!anchor.isConnected || !rect.width || !rect.height) return false;
+      const view = global.visualViewport;
+      const x = view?.offsetLeft ?? 0, y = view?.offsetTop ?? 0;
+      if (rect.bottom <= y || rect.right <= x || rect.left >= x + (view?.width ?? innerWidth) ||
+          rect.top >= y + (view?.height ?? innerHeight)) return false;
+      for (let parent = anchor.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+        const bounds = parent.getBoundingClientRect();
+        if (style.overflowX !== "visible" && (rect.right <= bounds.left || rect.left >= bounds.right)) return false;
+        if (style.overflowY !== "visible" && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return false;
+      }
+      return true;
+    }
+
     positionPopup() {
       const state = this.popup;
-      if (!state?.panel.isConnected || !state.anchor.isConnected) return;
+      if (!state?.panel.isConnected) return;
       const { panel, anchor, submenu } = state;
       const { left: leftEdge, top: topEdge, right: rightEdge, bottom: bottomEdge } = this.popupViewport();
       panel.style.maxWidth = `${rightEdge - leftEdge}px`;
       panel.style.maxHeight = `${bottomEdge - topEdge}px`;
       const rect = anchor.getBoundingClientRect();
+      if (!this.visibleAnchor(anchor, rect)) { this.closePopup(submenu ? "back" : "close"); return; }
       const bounds = panel.getBoundingClientRect();
       let left = rect.left;
       let top = rect.bottom + 2;
@@ -415,6 +440,7 @@
       const state = { panel, anchor, submenu: options.submenu, cleanup: null };
       this.popup = state;
       const reposition = () => this.core.scheduleUpdate("linked-popup-position", () => this.positionPopup());
+      // Mounted panels delegate outside clicks here so sibling menu items remain usable.
       const outside = (event) => {
         if (!panel.contains(event.target) && !anchor.contains(event.target) && !(state.submenu && this.core.menubar?.openMenuList?.contains(event.target))) this.closePopup();
       };
@@ -454,6 +480,7 @@
       panel.addEventListener("editra:close", handleClose);
       state.keydown = keydown;
       this.positionPopup();
+      if (this.popup !== state) return;
       focused?.focus({ preventScroll: true });
       options.onOpen?.(panel);
     }
@@ -536,6 +563,26 @@
     }
 
     handleControlKeydown(event) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.core.focus();
+        this.core.restoreSelection();
+        return;
+      }
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key) &&
+          !event.target.matches("input, textarea")) {
+        const tools = [...this.element.querySelectorAll("button,select,input")].filter(tool =>
+          !tool.disabled && tool.getClientRects().length);
+        const index = tools.indexOf(event.target);
+        if (index < 0) return;
+        const rtl = getComputedStyle(this.element).direction === "rtl";
+        const step = (event.key === "ArrowLeft") !== rtl ? -1 : 1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? tools.length - 1 :
+          (index + step + tools.length) % tools.length;
+        event.preventDefault();
+        tools[next].focus();
+        return;
+      }
       const control = event.target.closest("select, .editra-color-tool");
       if (control && ["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
         event.preventDefault(); this.openControlMenu(control);
@@ -568,9 +615,14 @@
       // browser-created caret; it is the reason list/font options sometimes
       // affected only the second line. Keyboard/programmatic changes without a
       // pointer capture may still use their current live editor selection.
-      if (!hasPointerSelection) this.core.captureSelection();
+      if (!hasPointerSelection && !this.core.isRangeInside(this.core.selection)) {
+        this.core.captureSelection();
+      }
       const saved = pointerSelection || this.core.selection;
       if (saved && !this.core.restoreSelection(saved)) return;
+      // Restore and then recapture the live range. This makes native select
+      // changes independent of a queued selectionchange event in Firefox.
+      this.core.captureSelection();
       this.core.executeCommand(control.dataset.command, value);
     }
 
@@ -590,6 +642,10 @@
 
     /** Synchronizes enabled, pressed, selected, and property UI with editor state. */
     update(state) {
+      const range = this.core.activeRange(true);
+      const context = this.core.selectedObject?.isConnected ? "object" :
+        range && !range.collapsed ? "text" : "caret";
+      if (this.element.dataset.context !== context) this.element.dataset.context = context;
       const stateKeyByCommand = {
         setFontFamily: "fontFamily",
         setFontSize: "fontSize",

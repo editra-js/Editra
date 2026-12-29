@@ -33,6 +33,8 @@ async function setup(page, options = {}) {
       if (html !== undefined) clipboardData.setData("text/html", html);
       if (file) clipboardData.items.add(file);
       const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData });
+      // Firefox creates an empty transfer for synthetic clipboard events.
+      if (event.clipboardData !== clipboardData) Object.defineProperty(event, 'clipboardData', { value: clipboardData });
       core.editor.dispatchEvent(event);
       return event.defaultPrevented;
     };

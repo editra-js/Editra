@@ -119,10 +119,14 @@ test("every declared formatting, layout, language, and list option applies", asy
     };
     const menuColors = (command) => {
       const item = editor.menubar.element.querySelector(`[data-command="${command}"]`);
-      editor.menubar.openChooser(item, editor.menubar.controlFor(item));
+      const trigger = item.closest(".editra-menu").querySelector(".editra-menu-trigger");
+      trigger.scrollIntoView({ block: "center" });
+      trigger.click();
+      item.scrollIntoView({ block: "nearest" });
+      item.click();
       const values = [...editor.menubar.chooser.querySelectorAll("[data-menu-value]")]
         .map((choice) => choice.dataset.menuValue);
-      editor.menubar.closeChooser();
+      editor.menubar.closeMenus();
       return values;
     };
     const rgb = (hex) => {

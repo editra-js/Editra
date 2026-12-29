@@ -28,7 +28,7 @@
       isolationUrl: `${frameOrigin}/isolation/frame.html`,
       regulated: true,
       theme: "Word",
-      plugins: ["bold", "table"],
+      plugins: ["bold", "table", "export", "productivity"],
       toolbar: "bold | table | undo redo",
       security: {
         profile: "regulated",
@@ -76,6 +76,33 @@
     assert(changes.length > 0, "isolated change callback was not forwarded");
     assert(cspViolations.length === 0, `strict isolation CSP violations: ${JSON.stringify(cspViolations)}`);
 
+    await editor.setCode('<table><tbody><tr data-editra-repeat-row="items"><td><span data-editra-placeholder="item">{item}</span></td></tr></tbody></table>');
+    const source = await editor.getCode();
+    const channel = new URLSearchParams(new URL(editor.frame.src).hash.slice(1)).get("channel");
+    const malformed = new Promise(resolve => {
+      const receive = event => {
+        if (event.source !== editor.frame.contentWindow || event.origin !== frameOrigin ||
+            event.data?.channel !== channel || event.data.requestId !== "bad-id") return;
+        window.removeEventListener("message", receive);
+        resolve(event.data);
+      };
+      window.addEventListener("message", receive);
+    });
+    editor.frame.contentWindow.postMessage({ source: "editra-isolation-host", channel, type: "request",
+      requestId: "bad-id", operation: "setCode", args: ["<p>unexpected</p>"] }, frameOrigin);
+    assert((await malformed).error && await editor.getCode() === source, "malformed IPC modified the template");
+    const batch = await editor.renderTemplateBatch([{ fields: {}, rows: { items: [{ item: "Ada" }] } }, null]);
+    assert(!batch.valid && batch.results[0].html.includes("Ada") &&
+      batch.results[1].errors[0].code === "invalid-input", "isolated batch results incorrect");
+    const docs = await editor.renderTemplateBatch([{ fields: {}, rows: { items: [{ item: "Ada" }] } }], { format: "docx" });
+    assert(docs.valid && docs.results[0].blob instanceof Blob && docs.results[0].blob.size > 0,
+      "isolated DOCX batch lost file data");
+    assert(await editor.getCode() === source, "isolated batch changed source");
+    const preview = await editor.previewRenderedTemplate({ fields: {}, rows: { items: [{ item: "Ada" }] } });
+    assert(preview === true, "isolated preview failed");
+    const during = await editor.getCode();
+    assert(during === source, "isolated preview replaced the source");
+    assert(await editor.exitPreviewMode(), "isolated preview did not close");
     await editor.destroy();
     assert(!document.contains(editor.frame), "isolated frame was not removed on destroy");
     assert(!host.hidden && host.style.display !== "none", "host was not restored on destroy");

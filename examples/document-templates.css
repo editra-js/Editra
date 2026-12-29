@@ -1,0 +1,21 @@
+.demo-intro small { color: #35566b; font-size: .75em; }
+.demo-links [aria-current="page"] { background: #173e54; color: white; }
+#records { width: 100%; box-sizing: border-box; margin: 8px 0 14px; padding: 10px; font: 14px/1.45 monospace; }
+.demo-output button:disabled { background: #eceff2; color: #526170; border-color: #a4aeb6; cursor: default; }
+#files:not(:empty) { margin-bottom: 16px; }
+.demo-output summary { cursor: pointer; font-weight: 600; }
+.demo-output p { line-height: 1.5; }
+#entry { min-width: 0; margin: 0; border: 0; padding: 0; }
+#entry legend, #entry h2 { font-size: 1.1rem; font-weight: 650; padding: 0; }
+#entry p { margin: 6px 0 12px; }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.field-grid label { display: block; font-weight: 600; }
+.field-grid :is(input, select) { box-sizing: border-box; padding: 8px; font: inherit; width: 100%; border: 1px solid #687886; border-radius: 4px; margin-top: 4px; }
+.field-grid [aria-invalid="true"] { border: 2px solid #ad2525; }
+.field-error { display: block; color: #942121; font-size: .95rem; }
+#items fieldset { min-width: 0; margin: 0 0 10px; border: 1px solid #bdc7ce; padding: 12px; border-radius: 6px; }
+#items legend { font-size: .95rem; }
+#items button { align-self: end; justify-self: start; background: white; color: #862323; border-color: #862323; }
+#advanced { margin: 18px 0; }
+#advanced summary { margin-bottom: 8px; }
+@media (max-width: 600px) { body { padding: 8px; } }

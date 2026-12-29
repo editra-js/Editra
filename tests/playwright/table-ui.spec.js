@@ -24,7 +24,8 @@ for (const [theme, hostType] of [["Word", "div"], ["Word", "textarea"], ["Classi
 
     await page.evaluate(() => tableUIEditor.executeCommand("insertTable"));
     const picker = page.getByRole("dialog", { name: "Choose table size" });
-    await expect(picker.getByRole("gridcell")).toHaveCount(80);
+    await expect(picker.getByRole("gridcell")).toHaveCount(100);
+    await expect(picker.locator('[data-row="10"][data-column="10"]')).toHaveCount(1);
     await picker.locator('[data-row="3"][data-column="4"]').hover();
     await expect(picker.locator(".is-selected")).toHaveCount(12);
     await expect(picker.locator(".editra-table-status")).toHaveText("4 × 3");

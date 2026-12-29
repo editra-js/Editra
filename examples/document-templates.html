@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Document templates | Editra prototype</title>
+  <link rel="stylesheet" href="../themes/word.css">
+  <link rel="stylesheet" href="./demo.css">
+  <link rel="stylesheet" href="./document-templates.css">
+</head>
+<body>
+<main class="demo-shell">
+  <header class="demo-intro">
+    <h1>Document templates <small>Prototype</small></h1>
+    <p>Choose a sample. Edit the first record below, then preview it or generate a file for each record.
+      Switching samples reloads the page and discards edits.</p>
+    <nav class="demo-links" aria-label="Samples">
+      <a href="?sample=invoice" id="invoice">Invoice</a>
+      <a href="?sample=report" id="report">Report</a>
+    </nav>
+  </header>
+  <section class="demo-output" aria-label="Template inputs and results">
+    <fieldset id="entry" disabled>
+      <legend>First record</legend>
+      <p>Fields marked * are required. Batch downloads also include the other sample record.</p>
+      <div class="field-grid" id="fields"></div>
+      <h2>Repeated items</h2>
+      <div id="items"></div>
+      <p id="item-error" class="field-error"></p>
+      <button type="button" id="add" aria-describedby="item-error">Add item</button>
+    </fieldset>
+    <details id="advanced">
+      <summary>Advanced batch data</summary>
+      <label for="records">Records (JSON array)</label>
+      <textarea id="records" rows="10" spellcheck="false" disabled></textarea>
+    </details>
+    <div class="demo-actions">
+      <button id="preview" disabled>Preview first record</button>
+      <button data-first="html" disabled>Generate first HTML</button>
+      <button data-first="docx" disabled>Generate first DOCX</button>
+      <button id="edit" disabled>Return to template</button>
+      <button data-export="exportHTML" disabled>Download HTML</button>
+      <button data-export="exportDOCX" disabled>Download DOCX</button>
+      <button data-export="exportPDF" disabled>Print / Save PDF</button>
+      <button data-batch="html" disabled>Batch HTML</button>
+      <button data-batch="docx" disabled>Batch DOCX</button>
+    </div>
+    <p role="status" id="result">Loading editor...</p>
+    <div id="files" class="demo-links"></div>
+    <details>
+      <summary>Source template from getCode()</summary>
+      <pre id="source"></pre>
+    </details>
+    <p>Use sample data only. The host supplies all amounts and decisions. Word may repaginate files.
+      Print output varies by browser and printer.</p>
+  </section>
+  <div id="template">
+    <h1><span data-editra-placeholder="title" data-editra-placeholder-required="true">{title}</span></h1>
+    <p><span data-editra-placeholder="recipient" data-editra-placeholder-required="true">{recipient}</span></p>
+    <table>
+      <thead><tr><th scope="col">Description</th><th scope="col">Value</th></tr></thead>
+      <tbody><tr data-editra-repeat-row="items">
+        <td><span data-editra-placeholder="description" data-editra-placeholder-required="true">{description}</span></td>
+        <td><span data-editra-placeholder="value" data-editra-placeholder-required="true">{value}</span></td>
+      </tr></tbody>
+    </table>
+    <p><span data-editra-placeholder="note">{note}</span></p>
+  </div>
+</main>
+<script src="../core/editor.js"></script>
+<script src="./template-entry.js"></script>
+<script src="./document-templates.js"></script>
+</body>
+</html>

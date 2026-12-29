@@ -1,0 +1,28 @@
+name: Documentation or example
+description: Flag unclear guidance, outdated API usage or a broken example.
+title: "[Docs] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a public issue. Use fictional data and remove credentials, private URLs and personal information.
+        [Report suspected vulnerabilities privately](https://github.com/editra-js/Editra/security/policy).
+  - type: input
+    id: location
+    attributes:
+      label: Page URL or repository path
+      placeholder: docs/API_REFERENCE.md
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is unclear or incorrect?
+      description: Identify the section or example. If code failed, include the Editra version and the error.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested correction
+      description: Share wording, a corrected snippet or a missing step if you have one.

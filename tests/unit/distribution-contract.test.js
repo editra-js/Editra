@@ -48,7 +48,7 @@ assert.equal(
 );
 assert.equal(metadata.author, "Editra Team");
 assert.equal(metadata.homepage, "https://editra.in");
-assert(guide.includes(`Editra@v${version}`));
+assert(guide.includes(`npm install editra-js@${version}`));
 assert.deepEqual(metadata.keywords, [
   "wysiwyg",
   "editor",
@@ -121,15 +121,10 @@ assert(feedback.includes('id="editra-editor"'));
 assert(feedback.includes("data-saved-html"));
 assert(feedback.includes("data-saved-text"));
 
-assert(guide.includes("npm install editra-js"));
-assert(guide.includes("https://cdn.jsdelivr.net/npm/editra-js/dist/editra.min.js"));
-assert(guide.includes("https://unpkg.com/editra-js/dist/editra.min.js"));
-assert(
-  guide.includes(
-    `https://cdn.jsdelivr.net/gh/editra-js/Editra@v${version}/dist/editra.js`,
-  ),
-);
-assert(guide.includes("https://cdn.editra.in"));
+assert(guide.includes(`https://cdn.jsdelivr.net/npm/editra-js@${version}/`));
+assert(guide.includes(`https://unpkg.com/editra-js@${version}/`));
+assert(guide.includes('baseUrl: "/vendor/editra/"'));
+assert(guide.includes("(CDN_MIGRATION.md)"));
 assert(cdnMigration.includes(`https://cdn.editra.in/v${version}/dist/editra.min.js`));
 assert(guide.includes("../examples/feedback-form.html"));
 assert(guide.includes("../examples/pagination.html"));
