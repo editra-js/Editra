@@ -8,6 +8,7 @@ const chromiumExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || ""
 module.exports = defineConfig({
   testDir: "./tests/playwright",
   timeout: 30000,
+  workers: 1,
   fullyParallel: false,
   reporter: "line",
   use: {
