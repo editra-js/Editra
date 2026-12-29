@@ -158,13 +158,24 @@ test("Zoom uses a menu submenu without a browser prompt", async ({ page }) => {
 test("whole-table selection keeps the toolbar and row actions return to cell editing", async ({ page }) => {
   await editor(page);
   await page.evaluate(() => overlayEditor.executeCommand("insertTable", { rows: 3, columns: 3 }));
-  await page.locator(".editra-table-select-handle").click();
+  // The selection handle is transparent until the pointer enters the frame.
+  const frame = page.locator(".editra-editor .editra-table-frame");
+  const handle = frame.getByRole("button", { name: "Select entire table", exact: true });
+  await frame.hover();
+  await expect(handle).toHaveCSS("opacity", "1");
+  await handle.click();
+  await expect(frame).toHaveClass(/\bis-table-selected\b/);
+  expect(await page.evaluate(() => overlayEditor.state.tableSelected)).toBe(true);
   const toolbar = page.getByRole("toolbar", { name: "Table tools" });
   await expect(toolbar).toBeVisible();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await expect(toolbar).toBeVisible();
-  await toolbar.getByRole("button", { name: "Row", exact: true }).click();
-  await toolbar.getByRole("menuitem", { name: "Insert row below" }).click();
+  const row = toolbar.getByRole("button", { name: "Row", exact: true });
+  await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  const insert = toolbar.getByRole("menuitem", { name: "Insert row below" });
+  await expect(insert).toBeVisible();
+  await insert.click();
   expect(await page.evaluate(() => overlayEditor.state.tableSelected)).toBe(false);
   await expect(page.locator(".editra-editor tr")).toHaveCount(4);
 });

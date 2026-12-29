@@ -212,6 +212,9 @@ for (const [theme, hostType] of CONFIGURATIONS) {
       "<div>Third cell line</div><div>Fourth cell line</div></td>" +
       "<td>Untouched cell</td></tr></tbody></table>",
     );
+    // Lazy table hydration moves the table into a frame, collapsing any
+    // range selected before the move. Select the cell in its final parent.
+    await expect(editor.locator(".editra-table-frame td:first-child")).toBeVisible();
     await selectContents(page, "td:first-child");
     await choose("setBulletListStyle", "square");
     await expect(editor.locator("td:first-child > ul > li")).toHaveCount(4);

@@ -69,7 +69,9 @@ Editra has no analytics, tracking pixel, cloud upload, or automatic draft persis
 - `tests/security/browser-security.html`: executable XSS, URL, iframe, RTL, ARIA, lifecycle, and stress checks.
 - `tests/unit/security-contract.test.js`: dependency, sanitizer, export, no-eval, and lifecycle contracts.
 - `tests/playwright/enterprise.spec.js`: Chromium/Firefox/WebKit matrix.
-- `.github/workflows/security.yml`: audits, dependency review, CodeQL, browser matrix, build, and package inspection.
+- `.github/workflows/security.yml` checks the build, dependency audit, committed SBOM, CodeQL and package on pull requests, pushes to main, weekly runs and manual runs. Pull requests also run dependency review. If the dependency graph returns 403 or 404, the workflow reports the fallback and runs the audit and license checks.
+- Chromium, Firefox and WebKit run independently. Firefox uses four sequential shards. The `browser-matrix` check requires all engines to pass. Failed jobs retain available Playwright error contexts for seven days. Use synthetic data in test fixtures.
+- Both workflows pin external Actions to commit SHAs. Review upstream changes and the version comment when updating pins.
 - `docs/PERFORMANCE.md`: benchmark procedure, budgets, and results.
 
 ## Financial-services readiness
