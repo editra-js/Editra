@@ -4,48 +4,63 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: "17 3 * * 1"
+
+# Supersede stale PR runs without cancelling main, manual or scheduled checks.
+concurrency:
+  group: editra-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   dependency-and-unit:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
       - run: npm run security:licenses
+      - name: Verify committed SBOM
+        run: npm run security:sbom:check
       - run: npm run build
       - run: npm run test:unit
-      - run: npm run security:sbom
-      - run: npm run security:sbom:check
       - run: npm run pack:check
 
-  browser-matrix:
+  browser-tests:
+    name: Playwright (${{ matrix.browser }})
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      BROWSER: ${{ matrix.browser }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "22"
           cache: npm
       - run: npm ci --ignore-scripts
-      - id: browsers
-        run: npx playwright install --with-deps chromium firefox webkit
+      - run: npx playwright install --with-deps "$BROWSER"
       # Keep independent Firefox processes for long Linux runs. Each test
       # belongs to one shard. A failed shard still fails the browser job.
       - name: Run Firefox in isolated shards
+        if: matrix.browser == 'firefox'
         shell: bash
         run: |
           failed=0
@@ -53,25 +68,37 @@ jobs:
             npm run test:cross-browser -- --project=firefox --shard="$shard/4" --output="test-results/firefox-$shard" || failed=1
           done
           exit "$failed"
-      - name: Run Chromium and WebKit
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
-        run: npm run test:cross-browser -- --project=chromium --project=webkit --output=test-results/other
+      - name: Run browser tests
+        if: matrix.browser != 'firefox'
+        run: npm run test:cross-browser -- --project="$BROWSER"
       - name: Preserve Playwright failure context
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: browser-error-context
+          name: browser-error-context-${{ matrix.browser }}-${{ github.run_attempt }}
           path: test-results/**/error-context.md
           if-no-files-found: ignore
           retention-days: 7
 
+  # Retain the original check name for branch rules and integrations.
+  browser-matrix:
+    if: always()
+    needs: browser-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every browser to pass
+        run: test "${{ needs.browser-tests.result }}" = success
+
   dependency-review:
+    timeout-minutes: 10
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - name: Check dependency graph availability
@@ -86,37 +113,41 @@ jobs:
             "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/dependency-graph/sbom")"
           if [ "${status}" = "200" ]; then
             echo "enabled=true" >> "${GITHUB_OUTPUT}"
-          else
+          elif [ "$status" = "403" ] || [ "$status" = "404" ]; then
             echo "enabled=false" >> "${GITHUB_OUTPUT}"
             echo "::warning::Dependency graph is unavailable (HTTP ${status}); running audit and license fallback checks."
+          else
+            echo "::error::Dependency graph request failed (HTTP $status)."
+            exit 1
           fi
-      - uses: actions/dependency-review-action@v5
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5
         if: steps.dependency_graph.outputs.enabled == 'true'
         with:
           fail-on-severity: high
           deny-licenses: GPL-2.0, GPL-3.0, AGPL-1.0, AGPL-3.0
-      - uses: actions/setup-node@v5
-        if: steps.dependency_graph.outputs.enabled != 'true'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: steps.dependency_graph.outputs.enabled == 'false'
         with:
           node-version: "22"
           cache: npm
       - name: Run dependency security fallback
-        if: steps.dependency_graph.outputs.enabled != 'true'
+        if: steps.dependency_graph.outputs.enabled == 'false'
         run: |
           npm ci --ignore-scripts
           npm audit --audit-level=high
           npm run security:licenses
 
   codeql:
+    timeout-minutes: 30
     permissions:
       security-events: write
       packages: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: github/codeql-action/init@v4
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           languages: javascript-typescript
-      - uses: github/codeql-action/analyze@v4
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4

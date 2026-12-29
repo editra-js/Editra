@@ -67,9 +67,18 @@ assert.ok(toolbar.includes("../assets/icons/"));
 assert.ok(toolbar.includes('document.createElement("img")'));
 assert.ok(!toolbar.includes("svg.innerHTML"));
 assert.ok(server.includes("font-src 'self'"));
-assert.ok(securityWorkflow.includes("actions/dependency-review-action@v5"));
+for (const workflow of [securityWorkflow, releaseWorkflow]) {
+  for (const [, ref] of workflow.matchAll(/\buses:\s+(\S+)/g)) {
+    assert.match(ref, /@[a-f0-9]{40}$/, "Pin GitHub Actions to a full commit SHA");
+  }
+}
+assert.match(securityWorkflow, /actions\/dependency-review-action@[a-f0-9]{40} # v5/);
+assert.ok(securityWorkflow.includes("npm run security:sbom:check"));
+assert.ok(!securityWorkflow.includes("run: npm run security:sbom\n"));
+assert.ok(securityWorkflow.includes("needs: browser-tests"));
+assert.ok(securityWorkflow.includes('test "${{ needs.browser-tests.result }}" = success'));
 assert.ok(securityWorkflow.includes("npm run security:licenses"));
-assert.ok(releaseWorkflow.includes("actions/attest-build-provenance@v4"));
+assert.match(releaseWorkflow, /actions\/attest-build-provenance@[a-f0-9]{40} # v4/);
 assert.ok(!securityWorkflow.includes("ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION"));
 assert.ok(!releaseWorkflow.includes("ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION"));
 assert.ok(licenseValidator.includes("AGPL-3.0-or-later"));
